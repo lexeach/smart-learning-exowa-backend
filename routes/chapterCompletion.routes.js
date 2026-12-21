@@ -1,0 +1,11 @@
+const express = require("express");
+const { auth } = require("../middleware/auth");
+const { createChapterCompletion, getChapterCompletions, getEligibleStudents, getStudentAssessment, retryChapterCompletion, submitStudentAssessment } = require("../controllers/chapterCompletion.controller");
+const router = express.Router();
+router.get("/students", auth, getEligibleStudents);
+router.get("/:id/assessment", auth, getStudentAssessment);
+router.post("/:id/retry", auth, retryChapterCompletion);
+router.post("/:id/submit", auth, submitStudentAssessment);
+router.get("/", auth, getChapterCompletions);
+router.post("/", auth, createChapterCompletion);
+module.exports = router;
