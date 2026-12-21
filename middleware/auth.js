@@ -21,7 +21,7 @@ const protect = asyncHandler(async (req, res, next) => {
       const decoded = jwt.verify(token, process.env.JWT_SECRET);
 
       // Get Logged-in User
-      req.user = await User.findById(decoded.id).select("-password");
+      req.user = await User.findById(decoded.id).select("-password").populate("childProfile", "name age grade owner parent isDeleted");
 
       if (!req.user) {
         res.status(401);

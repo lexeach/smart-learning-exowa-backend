@@ -165,8 +165,10 @@ exports.getChildren = async (req, res) => {
     }
 
     // Add role-based filtering
-    if (user === "parent" || (user === "subadmin" && user !== "admin")) {
-      filter.parent = parentId;
+    if (user === "parent" || user === "subadmin") {
+      filter.owner = parentId;
+    } else if (user === "child" || user === "student") {
+      filter._id = req.user.childProfile?._id || req.user.childProfile;
     }
 
     const total = await Children.countDocuments(filter);
@@ -208,11 +210,14 @@ exports.showChild = async (req, res) => {
   const { id } = req.params;
 
   try {
-    const parentId = Number(req.user.id); // Set from auth middleware
-    const child = await Children.findOne({
-      _id: id,
-      //  parent: parentId,
-    });
+    const childFilter = { _id: id, isDeleted: { $ne: true } };
+    if (req.user.role === "parent") childFilter.owner = req.user._id;
+    else if (req.user.role === "child" || req.user.role === "student") {
+      if (!req.user.childProfile || String(req.user.childProfile._id || req.user.childProfile) !== String(id)) {
+        return res.status(403).json({ success: false, message: "You can access only your own child profile." });
+      }
+    }
+    const child = await Children.findOne(childFilter).populate("owner", "name email");
     if (!child) {
       return successResponse(res, 404, "Child not found");
     }
@@ -357,4 +362,57 @@ exports.getClassList = async (req, res) => {
   } catch (error) {
     return errorResponse(res, error);
   }
+};
+
+
+// Parent creates/updates the login credentials for an existing Child profile.
+exports.createOrUpdateChildLogin = async (req, res) => {
+  try {
+    if (req.user.role !== "parent" && req.user.role !== "admin") return res.status(403).json({ success: false, message: "Only a parent can manage child login accounts." });
+    const { id } = req.params;
+    const { loginId, password, isActive } = req.body;
+    const child = await Children.findOne({ _id: id, isDeleted: { $ne: true }, ...(req.user.role === "parent" ? { owner: req.user._id } : {}) });
+    if (!child) return res.status(404).json({ success: false, message: "Child profile not found." });
+    const User = require("../models/user.model");
+    let account = await User.findOne({ childProfile: child._id }).select("+password");
+    if (!account && (!loginId || !password)) return res.status(400).json({ success: false, message: "loginId and initial password are required." });
+    const normalizedLogin = String(loginId || account?.childLoginId || "").trim().toLowerCase();
+    if (!normalizedLogin || !/^[a-z0-9._-]{4,40}$/.test(normalizedLogin)) return res.status(400).json({ success: false, message: "Login ID must be 4-40 characters (letters, numbers, dot, underscore or hyphen)." });
+    const duplicate = await User.findOne({ childLoginId: normalizedLogin, ...(account ? { _id: { $ne: account._id } } : {}) });
+    if (duplicate) return res.status(409).json({ success: false, message: "This Login ID is already in use." });
+    if (!account) account = new User({ name: child.name, email: `${normalizedLogin}@child.exowa.local`, role: "child", childProfile: child._id, parentUser: child.owner, childLoginId: normalizedLogin, password });
+    else { account.childLoginId = normalizedLogin; account.name = child.name; account.parentUser = child.owner; if (password) account.password = password; }
+    if (typeof isActive === "boolean") account.isActive = isActive;
+    await account.save();
+    return res.status(200).json({ success: true, message: "Child login account saved.", data: { childId: child._id, loginId: account.childLoginId, isActive: account.isActive, hasLogin: true } });
+  } catch (error) {
+    if (error.code === 11000) return res.status(409).json({ success: false, message: "Login ID already exists." });
+    return errorResponse(res, error);
+  }
+};
+
+exports.getParentDashboard = async (req, res) => {
+  try {
+    const Paper = require("../models/paper.model");
+    const children = await Children.find({ owner: req.user._id, isDeleted: { $ne: true } }).select("name age grade").lean();
+    const childIds = children.map(c => c._id);
+    const [paperCount, manualCount, learningCycleCount] = await Promise.all([
+      Paper.countDocuments({ authorId: String(req.user._id), isDeleted: false }),
+      Paper.countDocuments({ authorId: String(req.user._id), isDeleted: false, generationSource: "manual" }),
+      Paper.countDocuments({ authorId: String(req.user._id), isDeleted: false, generationSource: "learning_cycle" })
+    ]);
+    return res.json({ success: true, data: { children, summary: { childCount: children.length, paperCount, manualCount, learningCycleCount } } });
+  } catch (error) { return errorResponse(res, error); }
+};
+
+exports.getChildDashboard = async (req, res) => {
+  try {
+    const Paper = require("../models/paper.model");
+    const childId = req.user.role === "child" || req.user.role === "student" ? (req.user.childProfile?._id || req.user.childProfile) : req.params.id;
+    if (!childId) return res.status(400).json({ success: false, message: "Child profile is not linked to this login." });
+    const child = await Children.findOne({ _id: childId, isDeleted: { $ne: true }, ...(req.user.role === "parent" ? { owner: req.user._id } : {}) }).lean();
+    if (!child) return res.status(404).json({ success: false, message: "Child profile not found or access denied." });
+    const papers = await Paper.find({ children: child._id, isDeleted: false }).select("subject className chapter_from paperStatus createdAt generationSource").sort({ createdAt: -1 }).limit(10).lean();
+    return res.json({ success: true, data: { child, papers, summary: { paperCount: await Paper.countDocuments({ children: child._id, isDeleted: false }) } } });
+  } catch (error) { return errorResponse(res, error); }
 };

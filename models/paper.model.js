@@ -28,6 +28,9 @@ const paperSchema = new mongoose.Schema(
 
     isExplanationGenerated: { type: Boolean, default: false },
 
+    // Unified Paper Management source; legacy records are classified as manual.
+    generationSource: { type: String, enum: ["manual", "learning_cycle"], default: "manual", index: true },
+
     // ===== NEW FIELD =====
     learningCycleCompletionId: { type: mongoose.Schema.Types.ObjectId, ref: "ChapterCompletion", default: null },
 
@@ -41,5 +44,10 @@ const paperSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+
+paperSchema.pre("validate", function (next) {
+  if (this.learningCycleCompletionId) this.generationSource = "learning_cycle";
+  next();
+});
 
 module.exports = mongoose.model("Paper", paperSchema);

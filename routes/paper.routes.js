@@ -325,9 +325,9 @@ router.get(
  *       404:
  *         description: Paper not found
  */
-router.get("/:id", showPaper);
+router.get("/:id", auth, showPaper);
 
-// router.get("/:id", showPaper);
+// router.get("/:id", auth, showPaper);
 /**
  * @swagger
  * /api/papers/{id}:

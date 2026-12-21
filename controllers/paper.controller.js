@@ -1077,15 +1077,27 @@ exports.createPaper = async (req, res) => {
       topics: filteredTopics,
       topicLimit: userTopicLimit,
       childLimit: userChildLimit,
+      generationSource: "manual",
     };
     
+    // Parent dashboard child context is passed by the frontend and verified here.
+    const activeChildId = req.headers["x-exowa-active-child"];
+    if (activeChildId && req.user.role === "parent") {
+      const Child = require("../models/child.model");
+      const activeChild = await Child.findOne({ _id: activeChildId, owner: req.user._id, isDeleted: { $ne: true } }).select("_id");
+      if (!activeChild) return res.status(403).json({ success: false, message: "Selected child does not belong to this parent." });
+      payload.children = activeChild._id;
+      payload.childrenId = String(activeChild._id);
+    } else if (req.user.role === "child" || req.user.role === "student") {
+      const linkedChildId = req.user.childProfile?._id || req.user.childProfile;
+      if (linkedChildId) { payload.children = linkedChildId; payload.childrenId = String(linkedChildId); }
+    }
+
     // Only set author if we have a valid ObjectId
     if (authorObjectId) {
       payload.author = authorObjectId;
-      // payload.userId = authorObjectId;
     }
 
-    
     const paper = new Paper(payload);
     await paper.save();
     return successResponse(res, 201, "Paper created successfully ", paper);
@@ -1149,12 +1161,15 @@ exports.getPapers = async (req, res) => {
 	const user = userId;
    //const user = await User.findById(userId);
     const filter = { isDeleted: false };
+    if (req.query.generationSource && ["manual", "learning_cycle"].includes(req.query.generationSource)) filter.generationSource = req.query.generationSource;
     if (!user) {
       return successResponse(res, 404, "User not found");
     }
     // Add role-based filtering
     if (req.user.role === "parent" || req.user.role === "subadmin") {
       filter.authorId = userId;
+    } else if (req.user.role === "child" || req.user.role === "student") {
+      filter.children = req.user.childProfile?._id || req.user.childProfile;
     }
 
     // Add search condition
@@ -1209,8 +1224,16 @@ exports.showPaper = async (req, res) => {
       
 
     // If the paper doesn't exist, return a 404 response
-    if (!paper) {
+    if (!paper || paper.isDeleted) {
       return successResponse(res, 404, "Paper not found");
+    }
+    const role = req.user?.role;
+    const userId = String(req.user?._id || req.user?.id || "");
+    const childId = String(req.user?.childProfile?._id || req.user?.childProfile || "");
+    const isOwner = String(paper.authorId || paper.author || "") === userId;
+    const isAssignedChild = childId && String(paper.children || "") === childId;
+    if (role !== "admin" && !isOwner && !isAssignedChild) {
+      return res.status(403).json({ success: false, message: "You are not allowed to access this paper." });
     }
     // Return the paper data in the response
     return successResponse(res, 200, "Paper fetched successfully", paper);
@@ -1231,6 +1254,10 @@ exports.updatePaper = async (req, res) => {
     if (Object.keys(updates).length === 0) {
       return successResponse(res, 400, "No fields provided for update");
     }
+    const existingPaper = await Paper.findById(id);
+    if (!existingPaper || existingPaper.isDeleted) return successResponse(res, 404, "Paper not found");
+    if (req.user.role !== "admin" && String(existingPaper.authorId || existingPaper.author || "") !== String(req.user._id)) return res.status(403).json({ success: false, message: "Only the paper owner can update this paper." });
+    delete updates.authorId; delete updates.author; delete updates.generationSource; delete updates.children;
     const paper = await Paper.findByIdAndUpdate(id, updates, { new: true });
 
     if (!paper) {
@@ -1246,6 +1273,9 @@ exports.updatePaper = async (req, res) => {
 exports.deletePaper = async (req, res) => {
   const { id } = req.params;
   try {
+    const existingPaper = await Paper.findById(id);
+    if (!existingPaper || existingPaper.isDeleted) return successResponse(res, 404, "Paper not found");
+    if (req.user.role !== "admin" && String(existingPaper.authorId || existingPaper.author || "") !== String(req.user._id)) return res.status(403).json({ success: false, message: "Only the paper owner can delete this paper." });
     const paper = await Paper.findByIdAndUpdate(
       id,
       { $set: { isDeleted: true } },

@@ -32,7 +32,7 @@ const userSchema = new mongoose.Schema(
 
     role: {
       type: String,
-      enum: ["parent", "student", "admin"],
+      enum: ["parent", "student", "child", "admin"],
       default: "parent",
     },
 
@@ -45,6 +45,11 @@ const userSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+
+    // Child login accounts are linked to exactly one existing Child profile.
+    childLoginId: { type: String, trim: true, lowercase: true, sparse: true, unique: true },
+    childProfile: { type: mongoose.Schema.Types.ObjectId, ref: "Child", default: undefined },
+    parentUser: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null, index: true },
 
     lastLogin: {
       type: Date,
@@ -74,5 +79,8 @@ userSchema.pre("save", async function (next) {
 userSchema.methods.matchPassword = async function (enteredPassword) {
   return await bcrypt.compare(enteredPassword, this.password);
 };
+
+// One child login per Child profile; parent/admin accounts are not indexed by null values.
+userSchema.index({ childProfile: 1 }, { unique: true, partialFilterExpression: { childProfile: { $type: "objectId" } } });
 
 module.exports = mongoose.model("User", userSchema);

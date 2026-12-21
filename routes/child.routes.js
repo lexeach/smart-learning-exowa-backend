@@ -6,6 +6,9 @@ const {
   updateChild,
   deleteChild,
   getClassList,
+  createOrUpdateChildLogin,
+  getParentDashboard,
+  getChildDashboard,
 } = require("../controllers/child.controller");
 const { auth } = require("../middleware/auth");
 const router = express.Router();
@@ -243,5 +246,9 @@ router.delete("/:id", auth, deleteChild);
  *         description: Not found
  */
 router.get("/classes/list", auth, getClassList);
+router.get("/dashboard/parent", auth, getParentDashboard);
+router.get("/dashboard/child", auth, getChildDashboard);
+router.get("/dashboard/child/:id", auth, getChildDashboard);
+router.put("/:id/login", auth, createOrUpdateChildLogin);
 
 module.exports = router;

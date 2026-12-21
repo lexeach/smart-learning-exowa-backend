@@ -79,6 +79,7 @@ const registerUser = asyncHandler(async (req, res) => {
       email: user.email,
       mobile: user.mobile,
       role: user.role,
+      childProfile: user.childProfile || null,
       isVerified: user.isVerified,
       isActive: user.isActive,
     },
@@ -91,16 +92,17 @@ const registerUser = asyncHandler(async (req, res) => {
  * @access Public
  */
 const loginUser = asyncHandler(async (req, res) => {
-  const { email, password } = req.body;
+  const { email, username, loginId, password } = req.body;
+  const identifier = String(loginId || username || email || "").trim().toLowerCase();
 
-  if (!email || !password) {
+  if (!identifier || !password) {
     res.status(400);
-    throw new Error("Email and Password are required.");
+    throw new Error("Login ID and Password are required.");
   }
 
   const user = await User.findOne({
-    email: email.toLowerCase(),
-  }).select("+password");
+    $or: [{ email: identifier }, { childLoginId: identifier }],
+  }).select("+password").populate("childProfile", "name age grade owner parent isDeleted");
 
   if (!user) {
     res.status(401);
@@ -136,6 +138,7 @@ const loginUser = asyncHandler(async (req, res) => {
       email: user.email,
       mobile: user.mobile,
       role: user.role,
+      childProfile: user.childProfile || null,
       isVerified: user.isVerified,
       isActive: user.isActive,
       lastLogin: user.lastLogin,
@@ -178,6 +181,9 @@ const updateProfile = asyncHandler(async (req, res) => {
   user.name = req.body.name || user.name;
   user.mobile = req.body.mobile || user.mobile;
 
+  if ((req.user.role === "child" || req.user.role === "student") && req.body.password) {
+    res.status(403); throw new Error("Child password is managed by the parent.");
+  }
   if (req.body.password && req.body.password.length >= 6) {
     user.password = req.body.password;
   }
