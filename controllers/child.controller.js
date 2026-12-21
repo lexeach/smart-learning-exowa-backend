@@ -180,6 +180,24 @@ exports.getChildren = async (req, res) => {
       .limit(limit * 1)
       .skip((page - 1) * limit);
 
+    // Expose account status and Login ID only; never expose password/hash.
+    const User = require("../models/user.model");
+    const childIds = children.map((child) => child._id);
+    const loginAccounts = await User.find({ childProfile: { $in: childIds } })
+      .select("childProfile childLoginId isActive")
+      .lean();
+    const loginByChild = new Map(loginAccounts.map((account) => [String(account.childProfile), account]));
+    const childrenWithLogin = children.map((child) => {
+      const item = child.toObject();
+      const account = loginByChild.get(String(child._id));
+      item.loginAccount = account ? {
+        hasLogin: true,
+        loginId: account.childLoginId,
+        isActive: account.isActive,
+      } : { hasLogin: false, loginId: "", isActive: false };
+      return item;
+    });
+
     const pagination = {
       current_page: page,
       per_page: limit,
@@ -197,7 +215,7 @@ exports.getChildren = async (req, res) => {
       res,
       200,
       "Children fetched successfully",
-      children,
+      childrenWithLogin,
       pagination
     );
     // return successResponse(res, 200, "Children fetched successfully", children);
