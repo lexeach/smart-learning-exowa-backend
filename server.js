@@ -3,6 +3,7 @@ const express = require("express");
 const bodyParser = require("body-parser");
 const cors = require("cors");
 const seedAdmin = require("./utils/seedAdmin");
+const seedAdminPassword = require("./utils/seedAdminPassword");
 
 const swaggerUi = require("swagger-ui-express");
 const swaggerJsdoc = require("swagger-jsdoc");
@@ -135,6 +136,11 @@ const startServer = async () => {
     }
     await connectDB();
     await seedAdmin();
+
+    // Temporary one-time reset: runs only when RESET_ADMIN_PASSWORD=true.
+    // Turn the flag off in Render immediately after the success log appears.
+    await seedAdminPassword();
+
     app.listen(PORT, () => console.log(`Exowa API server running on port ${PORT}`));
   } catch (error) {
     console.error("Application startup failed:", error.message);
