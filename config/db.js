@@ -1,16 +1,21 @@
 const mongoose = require("mongoose");
 
 const connectDB = async () => {
+  const mongoUri = process.env.MONGO_URI;
+  if (!mongoUri) {
+    throw new Error("MONGO_URI is missing. Add your new MongoDB connection string to backend/.env.");
+  }
+
   try {
-    console.log('mongo uri >> ', process.env.MONGO_URI);
-    await mongoose.connect(process.env.MONGO_URI, {
-      useNewUrlParser: true,
-      useUnifiedTopology: true,
+    await mongoose.connect(mongoUri, {
+      autoIndex: true,
+      serverSelectionTimeoutMS: 15000,
     });
-    console.log("MongoDB connected successfully!");
+    console.log(`MongoDB connected successfully. Database: ${mongoose.connection.name}`);
+    return mongoose.connection;
   } catch (error) {
     console.error("MongoDB connection failed:", error.message);
-    process.exit(1);
+    throw error;
   }
 };
 

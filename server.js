@@ -21,29 +21,23 @@ const chapterCompletionRoutes = require("./routes/chapterCompletion.routes");
 
 
 const app = express();
-connectDB();
-
-setTimeout(async () => {
-  try {
-    await seedAdmin();
-  } catch (err) {
-    console.error("Seed Admin Error:", err);
-  }
-}, 3000);
 
 // Enable CORS for all origins and methods
 // app.use(cors());
 //# this is for production
-const allowedOrigins =
-  [
-    "https://user.exowa.click",
-    "https://test.exowa.click",
-    "https://heartfelt-dolphin-732aa6.netlify.app",
-    "https://exowa-school-demo.netlify.app",
-    "https://svn.exowa.click",
-  "https://auto-paper.netlify.app", // Deployed host
-  "http://localhost:5173", // Local development
-  "https://exowa-test.netlify.app", // Local development
+const defaultAllowedOrigins = [
+  "https://user.exowa.click",
+  "https://test.exowa.click",
+  "https://heartfelt-dolphin-732aa6.netlify.app",
+  "https://exowa-school-demo.netlify.app",
+  "https://svn.exowa.click",
+  "https://auto-paper.netlify.app",
+  "http://localhost:5173",
+  "https://exowa-test.netlify.app",
+];
+const allowedOrigins = [
+  ...defaultAllowedOrigins,
+  ...(process.env.FRONTEND_URLS || "").split(",").map((value) => value.trim()).filter(Boolean),
 ];
 app.use(
   cors({
@@ -101,24 +95,18 @@ const swaggerOptions = {
 const swaggerDocs = swaggerJsdoc(swaggerOptions);
 app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerDocs));
 
-// autowakeup freen render server after 14 minits
-const https = require('https');
-
-//const RENDER_URL = process.env.RENDER_URL || 'https://school-demo-backend-forked.onrender.com';
-
-const RENDER_URL = process.env.RENDER_URL || 'https://school-demo-backend-forked-new.onrender.com';
-const PING_INTERVAL = 14 * 60 * 1000; // 14 minutes in milliseconds
-
-setInterval(() => {
-    https.get(RENDER_URL, (res) => {
-        console.log(`Self-ping response status: ${res.statusCode}`);
-    }).on('error', (err) => {
-        console.error('Self-ping failed:', err.message);
-    });
-}, PING_INTERVAL);
-
-
-
+// Optional keep-alive ping. Disabled by default so a fresh school deployment
+// never pings the previous shared backend by accident.
+if (process.env.RENDER_URL) {
+  const https = require("https");
+  const PING_INTERVAL = 14 * 60 * 1000;
+  setInterval(() => {
+    https.get(process.env.RENDER_URL, (res) => {
+      console.log(`Self-ping response status: ${res.statusCode}`);
+      res.resume();
+    }).on("error", (err) => console.error("Self-ping failed:", err.message));
+  }, PING_INTERVAL);
+}
 
 
 // Middleware
@@ -136,4 +124,21 @@ app.use("/api/learning-cycle", chapterCompletionRoutes);
 
 
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
+
+// Connect first, create the initial admin second, and only then accept requests.
+// This avoids the old fixed-delay race where seeding could run before MongoDB was ready.
+const startServer = async () => {
+  try {
+    if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
+      throw new Error("JWT_SECRET must be set in backend/.env and contain at least 32 characters.");
+    }
+    await connectDB();
+    await seedAdmin();
+    app.listen(PORT, () => console.log(`Exowa API server running on port ${PORT}`));
+  } catch (error) {
+    console.error("Application startup failed:", error.message);
+    process.exit(1);
+  }
+};
+
+startServer();

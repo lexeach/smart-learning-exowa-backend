@@ -61,7 +61,8 @@ const registerUser = asyncHandler(async (req, res) => {
     email: email.toLowerCase(),
     password,
     mobile,
-    role: role || "parent",
+    // Public registration must never be able to create an administrator.
+    role: role === "student" ? "student" : "parent",
   });
 
   const token = generateToken(user._id, user.role);

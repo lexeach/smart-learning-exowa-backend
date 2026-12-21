@@ -1,39 +1,43 @@
 const User = require("../models/user.model");
 
+/**
+ * Creates the first administrator on a fresh database.
+ * Password hashing is handled by the User model's pre-save hook.
+ * Idempotent: subsequent application starts do not create duplicates.
+ */
 const seedAdmin = async () => {
-  try {
-    const adminExists = await User.findOne({ role: "admin" });
+  const adminName = (process.env.ADMIN_NAME || "Exowa Administrator").trim();
+  const adminEmail = (process.env.ADMIN_EMAIL || "admin@exowa.local").trim().toLowerCase();
+  const adminPassword = process.env.ADMIN_PASSWORD;
 
-    if (adminExists) {
-      console.log("✅ Admin already exists");
-      return;
-    }
-
-    const adminName = process.env.ADMIN_NAME;
-    const adminEmail = process.env.ADMIN_EMAIL;
-    const adminPassword = process.env.ADMIN_PASSWORD;
-
-    if (!adminName || !adminEmail || !adminPassword) {
-      console.log("⚠️ Admin environment variables are missing.");
-      return;
-    }
-
-    await User.create({
-      name: adminName,
-      email: adminEmail, //admin@exowa.com
-      password: adminPassword, // plain password Admin@123
-      role: "admin",
-      isVerified: true,
-      isActive: true,
-    });
-
-    console.log("==================================");
-    console.log("🎉 Default Admin Created");
-    console.log("Email:", adminEmail);
-    console.log("==================================");
-  } catch (err) {
-    console.error("❌ Seed Admin Error:", err);
+  if (!adminPassword || adminPassword.length < 10) {
+    throw new Error("ADMIN_PASSWORD must be set in backend/.env and contain at least 10 characters.");
   }
+
+  const existing = await User.findOne({ email: adminEmail }).select("+password");
+  if (existing) {
+    if (existing.role !== "admin") {
+      throw new Error(`ADMIN_EMAIL ${adminEmail} is already registered to a non-admin account. Choose a different ADMIN_EMAIL.`);
+    }
+    console.log(`Default admin already exists: ${adminEmail}`);
+    return existing;
+  }
+
+  const admin = await User.create({
+    name: adminName,
+    email: adminEmail,
+    password: adminPassword,
+    role: "admin",
+    isVerified: true,
+    isActive: true,
+  });
+
+  console.log("========================================");
+  console.log("Default Exowa Admin created successfully");
+  console.log(`Admin email: ${adminEmail}`);
+  console.log("Use ADMIN_PASSWORD from backend/.env to log in.");
+  console.log("========================================");
+  return admin;
 };
 
 module.exports = seedAdmin;
