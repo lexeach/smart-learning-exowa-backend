@@ -33,6 +33,7 @@ const defaultAllowedOrigins = [
   "https://svn.exowa.click",
   "https://auto-paper.netlify.app",
   "http://localhost:5173",
+  "https://smart-learning-exowa.netlify.app",
   "https://exowa-test.netlify.app",
 ];
 const allowedOrigins = [
