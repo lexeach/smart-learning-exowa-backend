@@ -1666,24 +1666,38 @@ exports.questionAssign = async (req, res) => {
   try {
     // Extract query and body parameters
     const { questionId } = req.query;
-    const { childId, url } = req.body;
-    const userId = req.user.id;
+    const requestedChildId = req.body.childId;
+    const { url } = req.body;
 
-    // Validate if the paper exists
+    // Resolve child identity from the authenticated account for child logins.
+    let childId = requestedChildId;
+    if (req.user.role === "child" || req.user.role === "student") {
+      childId = req.user.childProfile?._id || req.user.childProfile;
+      if (!childId) return customErrorResponse(res, 403, "This login is not linked to a child profile.");
+      if (requestedChildId && String(requestedChildId) !== String(childId)) {
+        return customErrorResponse(res, 403, "You cannot assign a paper to another child.");
+      }
+    } else if (req.user.role === "parent") {
+      if (!childId) return customErrorResponse(res, 400, "Child ID is required.");
+    } else if (req.user.role !== "admin") {
+      return customErrorResponse(res, 403, "Not authorized to assign this paper.");
+    }
+
     const paper = await Paper.findById(questionId);
-
     if (!paper) return customErrorResponse(res, 400, "Invalid Paper");
-    // if (paper?.childrenId)
-    //   return customErrorResponse(res, 400, "Paper already assigned to a child");
 
-    // Validate if the user exists
-    const parent = req.user.role;
-    if (!parent) return customErrorResponse(res, 400, "Invalid Parent");
+    const childFilter = { _id: childId, isDeleted: { $ne: true } };
+    if (req.user.role === "parent") childFilter.owner = req.user._id;
+    const child = await Children.findOne(childFilter);
+    if (!child) return customErrorResponse(res, 403, "Child profile not found or not owned by this account.");
 
-    const child = await Children.findById(childId);
-    if (!child) return customErrorResponse(res, 400, "Child Parent");
+    // A child may only practice a paper already associated with their profile.
+    if ((req.user.role === "child" || req.user.role === "student") &&
+        paper.children && String(paper.children) !== String(childId) &&
+        paper.childrenId && String(paper.childrenId) !== String(childId)) {
+      return customErrorResponse(res, 403, "This paper is not assigned to your child profile.");
+    }
 
-    // Update the paper's answers and reset the OTP children childrenId
     const updatedPaper = await Paper.findByIdAndUpdate(
       questionId,
       { childrenId: childId, children: childId, url },
