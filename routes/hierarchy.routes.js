@@ -20,6 +20,7 @@ router.get('/teacher/approvals', protect, authorize('teacher'), hierarchy.listTe
 router.patch('/teacher/approvals/:requestId', protect, authorize('teacher'), hierarchy.decideTeacherApproval);
 router.post('/parent/child-enrollments', protect, authorize('parent'), hierarchy.requestChildEnrollment);
 router.get('/relationships', protect, hierarchy.getMyTeacherParents);
+router.get('/parent/child-teacher-relationships', protect, authorize('parent'), hierarchy.getParentChildTeacherRelationships);
 router.get('/teacher/dashboard', protect, authorize('teacher'), hierarchy.getTeacherDashboard);
 router.get('/child/relationships', protect, authorize('child', 'student'), hierarchy.getChildRelationships);
 

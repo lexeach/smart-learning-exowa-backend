@@ -329,6 +329,29 @@ exports.getMyTeacherParents = asyncHandler(async (req, res) => {
 
 
 // Returns the authenticated teacher's saved academic combinations.
+
+// Parent view of teacher connections created for the parent's children.
+// This is separate from TeacherParent invitations because automatic matching
+// creates TeacherStudent records directly.
+exports.getParentChildTeacherRelationships = asyncHandler(async (req, res) => {
+  if (req.user.role !== 'parent') return res.status(403).json({ success: false, message: 'Parent access required.' });
+  const children = await Child.find({ owner: req.user._id, isDeleted: { $ne: true } }).select('_id name grade').lean();
+  const childIds = children.map(child => child._id);
+  if (!childIds.length) return res.json({ success: true, data: [] });
+  const rows = await TeacherStudent.find({ parent: req.user._id, child: { $in: childIds } })
+    .populate('teacher', 'name email mobile isActive approvalStatus')
+    .populate('child', 'name grade')
+    .populate('subject', 'name subjectName')
+    .sort({ createdAt: -1 }).lean();
+  const data = rows.filter(row => row.teacher && row.child).map(row => ({
+    _id: row._id, teacher: row.teacher, child: row.child, status: row.status,
+    matchedSubjects: row.matchedSubjects || (row.subject ? [row.subject.name || row.subject.subjectName].filter(Boolean) : []),
+    connectionSource: row.connectionSource || 'manual', isPrimaryTeacher: Boolean(row.isPrimaryTeacher),
+    approvedAt: row.approvedAt, createdAt: row.createdAt
+  }));
+  return res.json({ success: true, data });
+});
+
 exports.getTeacherProfile = asyncHandler(async (req, res) => {
   if (req.user.role !== 'teacher') return res.status(403).json({ success: false, message: 'Teacher access required.' });
   const profile = await TeacherProfile.findOne({ user: req.user._id }).lean();
