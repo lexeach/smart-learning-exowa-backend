@@ -827,6 +827,10 @@ console.log("============================================================\n");
 
 
 
+// Reused by Learning Cycle submissions so the shared paper receives the same
+// question-specific learning resources as a manually submitted paper.
+exports.generateLearningResourcesSequentially = generateLearningResourcesSequentially;
+
 exports.getLearningResources = async (req, res) => {
 
     try {

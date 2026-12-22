@@ -4,6 +4,7 @@ const LearningCycleAttempt = require("../models/learningCycleAttempt.model");
 const Children = require("../models/child.model");
 const Paper = require("../models/paper.model");
 const PaperAssignment = require("../models/paperAssignment.model");
+const { generateLearningResourcesSequentially } = require("./paper.controller");
 const TeacherStudent = require("../models/teacherStudent.model");
 const { getGenerateQuestion } = require("../utils/question.ai");
 const clean = (v) => String(v || "").trim();
@@ -148,6 +149,18 @@ exports.submitStudentAssessment = async (req,res) => {
     const total=paper.questions.length, wrong=Math.max(0,attempted-correct), accuracy=attempted?Math.round(correct/attempted*100):0;
     const nextAction=accuracy>=80?'Move to the next chapter and continue regular revision.':accuracy>=50?'Practise the incorrect questions and review weak topics.':'Review the chapter concepts and use R3 diagnosis for conceptual gaps.';
     attempt.answers=normalized; attempt.totalQuestions=total; attempt.correct=correct; attempt.wrong=wrong; attempt.accuracy=accuracy; attempt.timeTaken=Math.max(0,Number(timeTaken)||0); attempt.status='Evaluated'; attempt.submittedAt=new Date(); await attempt.save();
+    // Match the Manual paper workflow: prepare question-specific Learning Content
+    // for incorrectly answered questions after the learner submits. R3 factor
+    // generation remains explicit and is never triggered automatically here.
+    const wrongQuestionNumbers = normalized
+      .filter(answer => answer.option !== '' && !answer.isCorrect)
+      .map(answer => answer.questionNumber);
+    if (wrongQuestionNumbers.length && typeof generateLearningResourcesSequentially === 'function') {
+      setImmediate(() => {
+        generateLearningResourcesSequentially(paper.toObject ? paper.toObject() : paper, wrongQuestionNumbers)
+          .catch(error => console.error('Learning Cycle resource generation failed:', error));
+      });
+    }
     return res.json({success:true,message:'Assessment submitted and evaluated.',data:{attempt:{_id:attempt._id,status:attempt.status,totalQuestions:total,attempted,correct,wrong,accuracy,timeTaken:attempt.timeTaken,answers:normalized},insights:{accuracy,nextAction,subject:completion.subject,chapter:completion.chapter,grade:completion.className}}});
   } catch(e) { console.error('SLC submit error:',e); return res.status(500).json({success:false,message:'Unable to submit assessment.'}); }
 };
