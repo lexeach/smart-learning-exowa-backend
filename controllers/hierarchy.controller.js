@@ -146,6 +146,60 @@ exports.updateAdminTeacher = asyncHandler(async (req, res) => {
   return res.json({ success: true, message: 'Teacher profile updated successfully.', data: { ...safeUser(teacher), createdAt: teacher.createdAt, profile: savedProfile } });
 });
 
+
+
+// Admin parent directory. Child and relationship records are read-only here;
+// profile edits never reassign ownership or rewrite academic history.
+exports.listAdminParents = asyncHandler(async (req, res) => {
+  const search = String(req.query.search || '').trim();
+  const status = String(req.query.status || 'all');
+  const filter = { role: 'parent' };
+  if (status === 'active') filter.isActive = true;
+  if (status === 'inactive') filter.isActive = false;
+  if (status === 'pending') filter.approvalStatus = 'pending';
+  if (search) {
+    const safe = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    filter.$or = [{ name: { $regex: safe, $options: 'i' } }, { email: { $regex: safe, $options: 'i' } }, { mobile: { $regex: safe, $options: 'i' } }];
+  }
+  const parents = await User.find(filter).select('name email mobile role isActive approvalStatus createdAt').sort({ createdAt: -1 }).lean();
+  const ids = parents.map(p => p._id);
+  const [children, teacherLinks] = await Promise.all([
+    Child.find({ owner: { $in: ids }, isDeleted: { $ne: true } }).select('name age grade owner createdAt').lean(),
+    TeacherParent.find({ parent: { $in: ids } }).populate('teacher', 'name email').select('parent teacher status createdAt').lean()
+  ]);
+  const childCounts = new Map(); children.forEach(c => childCounts.set(String(c.owner), (childCounts.get(String(c.owner)) || 0) + 1));
+  const linkCounts = new Map(); teacherLinks.forEach(r => linkCounts.set(String(r.parent), (linkCounts.get(String(r.parent)) || 0) + 1));
+  return res.json({ success: true, data: parents.map(p => ({ ...p, childCount: childCounts.get(String(p._id)) || 0, teacherConnectionCount: linkCounts.get(String(p._id)) || 0 })) });
+});
+
+exports.getAdminParent = asyncHandler(async (req, res) => {
+  const parent = await User.findOne({ _id: req.params.parentId, role: 'parent' }).select('name email mobile role isActive approvalStatus createdAt').lean();
+  if (!parent) return res.status(404).json({ success: false, message: 'Parent not found.' });
+  const children = await Child.find({ owner: parent._id, isDeleted: { $ne: true } }).select('name age grade createdAt').sort({ createdAt: -1 }).lean();
+  const childIds = children.map(c => c._id);
+  const [teacherConnections, childTeacherConnections] = await Promise.all([
+    TeacherParent.find({ parent: parent._id }).populate('teacher', 'name email mobile').sort({ createdAt: -1 }).lean(),
+    TeacherStudent.find({ parent: parent._id, child: { $in: childIds } }).populate('teacher', 'name email mobile').populate('child', 'name grade').populate('subject', 'name subjectName').sort({ createdAt: -1 }).lean()
+  ]);
+  return res.json({ success: true, data: { ...parent, children, teacherConnections, childTeacherConnections } });
+});
+
+exports.updateAdminParent = asyncHandler(async (req, res) => {
+  const parent = await User.findOne({ _id: req.params.parentId, role: 'parent' });
+  if (!parent) return res.status(404).json({ success: false, message: 'Parent not found.' });
+  const { name, mobile, isActive } = req.body || {};
+  if (name !== undefined) { if (!String(name).trim()) return res.status(400).json({ success: false, message: 'Parent name cannot be empty.' }); parent.name = String(name).trim(); }
+  if (mobile !== undefined) parent.mobile = String(mobile).trim();
+  if (isActive !== undefined) {
+    if (typeof isActive !== 'boolean') return res.status(400).json({ success: false, message: 'isActive must be boolean.' });
+    parent.isActive = isActive;
+    parent.approvalStatus = isActive ? (parent.approvalStatus === 'pending' ? 'pending' : 'approved') : 'suspended';
+  }
+  await parent.save();
+  await audit(req, 'admin_updated_parent_profile', 'User', parent._id, { changedFields: Object.keys(req.body || {}) });
+  return res.json({ success: true, message: 'Parent profile updated successfully.', data: safeUser(parent) });
+});
+
 // Teacher invites/creates a parent. Parent account remains blocked until teacher approves.
 exports.inviteParent = asyncHandler(async (req, res) => {
   if (req.user.role !== 'teacher') return res.status(403).json({ success: false, message: 'Only teachers can invite parents.' });

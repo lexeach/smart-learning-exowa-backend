@@ -11,6 +11,9 @@ router.patch('/admin/approvals/:requestId', protect, authorize('admin'), hierarc
 router.get('/admin/teachers', protect, authorize('admin'), hierarchy.listAdminTeachers);
 router.get('/admin/teachers/:teacherId', protect, authorize('admin'), hierarchy.getAdminTeacher);
 router.patch('/admin/teachers/:teacherId', protect, authorize('admin'), hierarchy.updateAdminTeacher);
+router.get('/admin/parents', protect, authorize('admin'), hierarchy.listAdminParents);
+router.get('/admin/parents/:parentId', protect, authorize('admin'), hierarchy.getAdminParent);
+router.patch('/admin/parents/:parentId', protect, authorize('admin'), hierarchy.updateAdminParent);
 router.post('/teacher/parents/invite', protect, authorize('teacher'), hierarchy.inviteParent);
 router.get('/teacher/approvals', protect, authorize('teacher'), hierarchy.listTeacherApprovals);
 router.patch('/teacher/approvals/:requestId', protect, authorize('teacher'), hierarchy.decideTeacherApproval);
