@@ -19,6 +19,7 @@ const r3FactorRoutes = require("./routes/r3Factor.routes");
 const youtubeRoutes = require("./routes/youtube.routes");
 const pdfRoutes = require("./routes/pdf.routes");
 const chapterCompletionRoutes = require("./routes/chapterCompletion.routes");
+const hierarchyRoutes = require("./routes/hierarchy.routes");
 
 
 const app = express();
@@ -123,6 +124,7 @@ app.use("/api/r3", r3FactorRoutes);
 app.use("/api/youtube", youtubeRoutes);
 app.use("/api/pdf", pdfRoutes);
 app.use("/api/learning-cycle", chapterCompletionRoutes);
+app.use("/api/hierarchy", hierarchyRoutes);
 
 
 const PORT = process.env.PORT || 3000;

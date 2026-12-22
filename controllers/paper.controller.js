@@ -932,6 +932,7 @@ exports.getAllLearningResources = async (req, res) => {
 };
 
 exports.createPaper = async (req, res) => {
+  if (req.user.role !== "teacher") return res.status(403).json({ success: false, message: "Manual papers can only be created by teachers." });
   const requiredFields = [
     "subject",
     "syllabus",
@@ -1069,6 +1070,7 @@ exports.createPaper = async (req, res) => {
       //chapter_to,
       language,
       authorId: userId,
+      ownerTeacher: userId,
       // author: userId,
       file: filePath,
       questions: generatedPapers,
@@ -1080,18 +1082,17 @@ exports.createPaper = async (req, res) => {
       generationSource: "manual",
     };
     
-    // Parent dashboard child context is passed by the frontend and verified here.
-    const activeChildId = req.headers["x-exowa-active-child"];
-    if (activeChildId && req.user.role === "parent") {
-      const Child = require("../models/child.model");
-      const activeChild = await Child.findOne({ _id: activeChildId, owner: req.user._id, isDeleted: { $ne: true } }).select("_id");
-      if (!activeChild) return res.status(403).json({ success: false, message: "Selected child does not belong to this parent." });
-      payload.children = activeChild._id;
-      payload.childrenId = String(activeChild._id);
-    } else if (req.user.role === "child" || req.user.role === "student") {
-      const linkedChildId = req.user.childProfile?._id || req.user.childProfile;
-      if (linkedChildId) { payload.children = linkedChildId; payload.childrenId = String(linkedChildId); }
-    }
+    // Manual papers are teacher-owned and assigned only to approved TeacherStudent links.
+    const selectedChildIds = Array.isArray(req.body.childIds) ? req.body.childIds : (req.body.childId ? [req.body.childId] : []);
+    if (!selectedChildIds.length) return res.status(400).json({ success: false, message: "Select at least one assigned student." });
+    const TeacherStudent = require("../models/teacherStudent.model");
+    const Child = require("../models/child.model");
+    const PaperAssignment = require("../models/paperAssignment.model");
+    const links = await TeacherStudent.find({ teacher: req.user._id, child: { $in: selectedChildIds }, status: "approved" }).select("child parent grade").lean();
+    const linkMap = new Map(links.map(link => [String(link.child), link]));
+    if (linkMap.size !== new Set(selectedChildIds.map(String)).size) return res.status(403).json({ success: false, message: "One or more selected students are not approved and assigned to you." });
+    const studentProfiles = await Child.find({ _id: { $in: selectedChildIds }, isDeleted: { $ne: true } }).select("_id grade").lean();
+    if (studentProfiles.length !== selectedChildIds.length || studentProfiles.some(child => String(child.grade).toLowerCase() !== String(className).toLowerCase())) return res.status(400).json({ success: false, message: "All selected students must match the paper grade." });
 
     // Only set author if we have a valid ObjectId
     if (authorObjectId) {
@@ -1100,7 +1101,8 @@ exports.createPaper = async (req, res) => {
 
     const paper = new Paper(payload);
     await paper.save();
-    return successResponse(res, 201, "Paper created successfully ", paper);
+    await PaperAssignment.insertMany(selectedChildIds.map(childId => ({ paper: paper._id, teacher: req.user._id, child: childId, parent: linkMap.get(String(childId)).parent, source: "manual" })), { ordered: false });
+    return successResponse(res, 201, "Paper created and assigned successfully", paper);
   } catch (error) {
     error.message ="Server is Busy Please Try Again Later, Thanks"
     return errorResponse(res, error);
@@ -1166,10 +1168,17 @@ exports.getPapers = async (req, res) => {
       return successResponse(res, 404, "User not found");
     }
     // Add role-based filtering
-    if (req.user.role === "parent" || req.user.role === "subadmin") {
-      filter.authorId = userId;
+    if (req.user.role === "teacher") {
+      filter.ownerTeacher = req.user._id;
+    } else if (req.user.role === "parent") {
+      const PaperAssignment = require("../models/paperAssignment.model");
+      const assignments = await PaperAssignment.find({ parent: req.user._id, status: { $ne: "cancelled" } }).select("paper").lean();
+      filter.$or = [{ authorId: userId }, { _id: { $in: assignments.map(a => a.paper) } }];
     } else if (req.user.role === "child" || req.user.role === "student") {
-      filter.children = req.user.childProfile?._id || req.user.childProfile;
+      const PaperAssignment = require("../models/paperAssignment.model");
+      const childId = req.user.childProfile?._id || req.user.childProfile;
+      const assignments = await PaperAssignment.find({ child: childId, status: { $ne: "cancelled" } }).select("paper").lean();
+      filter.$or = [{ children: childId }, { _id: { $in: assignments.map(a => a.paper) } }];
     }
 
     // Add search condition

@@ -32,7 +32,7 @@ const userSchema = new mongoose.Schema(
 
     role: {
       type: String,
-      enum: ["parent", "student", "child", "admin"],
+      enum: ["parent", "student", "child", "teacher", "school", "admin"],
       default: "parent",
     },
 
@@ -45,6 +45,19 @@ const userSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+
+    // Hierarchy onboarding state. Existing accounts remain active by default;
+    // newly invited accounts are created with an explicit pending state.
+    approvalStatus: {
+      type: String,
+      enum: ["not_required", "pending", "approved", "rejected", "suspended"],
+      default: "not_required",
+      index: true,
+    },
+    approvedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    approvedAt: { type: Date, default: null },
+    invitedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    schoolProfile: { type: mongoose.Schema.Types.ObjectId, ref: "School", default: null, index: true },
 
     // Child login accounts are linked to exactly one existing Child profile.
     childLoginId: { type: String, trim: true, lowercase: true, sparse: true, unique: true },

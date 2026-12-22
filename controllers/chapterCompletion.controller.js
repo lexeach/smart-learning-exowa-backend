@@ -3,13 +3,24 @@ const ChapterCompletion = require("../models/chapterCompletion.model");
 const LearningCycleAttempt = require("../models/learningCycleAttempt.model");
 const Children = require("../models/child.model");
 const Paper = require("../models/paper.model");
+const PaperAssignment = require("../models/paperAssignment.model");
+const TeacherStudent = require("../models/teacherStudent.model");
 const { getGenerateQuestion } = require("../utils/question.ai");
 const clean = (v) => String(v || "").trim();
 const ownedChildren = async (req) => {
-  const filter = { isDeleted: { $ne: true } };
-  if (req.user.role !== "admin") filter.parent = String(req.user.id);
-  return Children.find(filter).select("_id name grade").lean();
+  if (req.user.role === "admin") return Children.find({ isDeleted: { $ne: true } }).select("_id name grade parent").lean();
+  if (["child", "student"].includes(req.user.role)) {
+    const childId = req.user.childProfile?._id || req.user.childProfile;
+    return childId ? Children.find({ _id: childId, isDeleted: { $ne: true } }).select("_id name grade parent").lean() : [];
+  }
+  if (req.user.role === "teacher") {
+    const links = await TeacherStudent.find({ teacher: req.user._id, status: "approved" }).select("child").lean();
+    return Children.find({ _id: { $in: links.map(x => x.child) }, isDeleted: { $ne: true } }).select("_id name grade parent").lean();
+  }
+  return Children.find({ parent: req.user._id, isDeleted: { $ne: true } }).select("_id name grade parent").lean();
 };
+const hasTeacherLink = async (teacherId, childId) => !!(await TeacherStudent.exists({ teacher: teacherId, child: childId, status: "approved" }));
+
 
 exports.getEligibleStudents = async (req, res) => {
   try {
@@ -25,23 +36,24 @@ exports.createChapterCompletion = async (req, res) => {
     const { grade, className, subject, syllabus, chapter, language="English", questionCount=10, confidence="", remarks="" } = req.body;
     const selectedGrade = clean(grade || className);
     if (![selectedGrade, subject, syllabus, chapter].every(v => clean(v))) return res.status(400).json({success:false,message:"Grade, syllabus, subject and chapter are required."});
-    if (!["parent", "admin"].includes(req.user.role)) return res.status(403).json({success:false,message:"Only parent/admin can mark chapter completion."});
+    if (req.user.role !== "teacher") return res.status(403).json({success:false,message:"Only a teacher can create a Learning Cycle."});
     const count = Number(questionCount);
     if (![5,10,15,20].includes(count)) return res.status(400).json({success:false,message:"Question count must be 5, 10, 15 or 20."});
-    const children = await ownedChildren(req);
-    if (req.user.role !== "admin" && !children.some(c => clean(c.grade).toLowerCase() === selectedGrade.toLowerCase())) return res.status(403).json({success:false,message:"No student profile in this grade is linked to your account."});
-    const identity = { className:selectedGrade, syllabus:clean(syllabus), subject:clean(subject), chapter:clean(chapter) };
+    const children = (await ownedChildren(req)).filter(c => clean(c.grade).toLowerCase() === selectedGrade.toLowerCase());
+    if (!children.length) return res.status(403).json({success:false,message:"No approved student in this grade is assigned to you."});
+    const identity = { teacher: req.user._id, className:selectedGrade, syllabus:clean(syllabus), subject:clean(subject), chapter:clean(chapter) };
     completion = await ChapterCompletion.findOne(identity);
     if (completion && completion.status === "Assessment Ready" && completion.paper) return res.status(200).json({success:true,duplicate:true,message:"A common assessment already exists for this grade and chapter.",data:completion});
-    if (!completion) completion = await ChapterCompletion.create({...identity, language:clean(language)||"English", questionCount:count, confidence, remarks:clean(remarks), createdBy:String(req.user.id), completedBy:req.user.role, status:"Generating"});
+    if (!completion) completion = await ChapterCompletion.create({...identity, language:clean(language)||"English", questionCount:count, confidence, remarks:clean(remarks), teacher:req.user._id, createdBy:String(req.user.id), completedBy:"teacher", status:"Generating"});
     else { completion.status="Generating"; completion.generationError=""; await completion.save(); }
     const questions = await getGenerateQuestion({className:selectedGrade,subject:identity.subject,syllabus:identity.syllabus,chapter_from:identity.chapter,language:completion.language,no_of_question:String(completion.questionCount)});
     if (!Array.isArray(questions) || !questions.length) throw new Error("Question generator returned no questions.");
     // This is a shared immutable question source. Student answers are stored only in LearningCycleAttempt.
-    const payload = {className:selectedGrade,subject:identity.subject,syllabus:identity.syllabus,chapter_from:identity.chapter,language:completion.language,authorId:String(req.user.id),questions,answers:[],otp:Math.floor(10000+Math.random()*90000),no_of_question:String(completion.questionCount),learningCycleCompletionId:completion._id,paperStatus:"Pending"};
+    const payload = {className:selectedGrade,subject:identity.subject,syllabus:identity.syllabus,chapter_from:identity.chapter,language:completion.language,authorId:String(req.user.id),ownerTeacher:req.user._id,questions,answers:[],otp:Math.floor(10000+Math.random()*90000),no_of_question:String(completion.questionCount),learningCycleCompletionId:completion._id,paperStatus:"Pending"};
     if (mongoose.Types.ObjectId.isValid(req.user.id)) payload.author=req.user.id;
     const paper = await Paper.create(payload);
     completion.paper=paper._id; completion.status="Assessment Ready"; completion.generationError=""; await completion.save();
+    await PaperAssignment.insertMany(children.map(c => ({ paper: paper._id, teacher: req.user._id, child: c._id, parent: c.parent, source: "learning_cycle", completion: completion._id })), { ordered: false }).catch(e => { if (e.code !== 11000) throw e; });
     return res.status(201).json({success:true,message:"Common grade-level assessment generated.",data:completion});
   } catch (e) {
     console.error("Learning Cycle generation error:",e);
@@ -51,7 +63,7 @@ exports.createChapterCompletion = async (req, res) => {
 };
 
 exports.getChapterCompletions = async (req,res) => {
-  try { const rows=await ChapterCompletion.find({}).populate("paper","_id subject chapter_from className questions createdAt").sort({createdAt:-1}).limit(200).lean(); return res.json({success:true,data:rows}); }
+  try { if (req.user.role !== "teacher" && req.user.role !== "admin") return res.status(403).json({success:false,message:"Only teachers can view Learning Cycle management records."}); const rows=await ChapterCompletion.find(req.user.role === "admin" ? {} : { teacher: req.user._id }).populate("paper","_id subject chapter_from className questions createdAt").sort({createdAt:-1}).limit(200).lean(); return res.json({success:true,data:rows}); }
   catch(e){console.error(e);return res.status(500).json({success:false,message:"Unable to load Learning Cycle records."});}
 };
 
@@ -66,6 +78,8 @@ exports.getStudentAssessment = async (req,res) => {
     const studentId=clean(req.query.childId);
     if (!studentId) return res.status(400).json({success:false,message:"Select a student profile first.",students:gradeChildren});
     if (!allowed.has(studentId) || !gradeChildren.some(c=>String(c._id)===studentId)) return res.status(403).json({success:false,message:"Selected student is not eligible for this grade assessment."});
+    const assigned = await PaperAssignment.exists({ paper: completion.paper._id, child: studentId, status: { $ne: "cancelled" } });
+    if (!assigned) return res.status(403).json({success:false,message:"This assessment is not assigned to the selected student."});
     let attempt=await LearningCycleAttempt.findOne({completion:completion._id,child:studentId});
     if (!attempt) attempt=await LearningCycleAttempt.create({completion:completion._id,paper:completion.paper._id,child:studentId,totalQuestions:(completion.paper.questions||[]).length});
     return res.json({success:true,data:{completion:{_id:completion._id,grade:completion.className,subject:completion.subject,chapter:completion.chapter},paper:completion.paper,attempt}});
@@ -79,18 +93,16 @@ exports.retryChapterCompletion = async (req, res) => {
   try {
     completion = await ChapterCompletion.findById(req.params.id);
     if (!completion) return res.status(404).json({ success:false, message:"Chapter completion not found." });
-    if (!['parent','admin'].includes(req.user.role)) return res.status(403).json({success:false,message:"Not allowed."});
-    if (req.user.role !== 'admin') {
-      const children = await ownedChildren(req);
-      if (!children.some(c => clean(c.grade).toLowerCase() === clean(completion.className).toLowerCase())) return res.status(403).json({success:false,message:"No linked student in this grade."});
-    }
+    if (req.user.role !== 'teacher' || String(completion.teacher) !== String(req.user._id)) return res.status(403).json({success:false,message:"Only the owning teacher can retry this Learning Cycle."});
     if (completion.status === 'Assessment Ready' && completion.paper) return res.json({success:true,message:"Assessment is already ready.",data:completion});
     completion.status='Generating'; completion.generationError=''; await completion.save();
     const questions = await getGenerateQuestion({className:completion.className,subject:completion.subject,syllabus:completion.syllabus,chapter_from:completion.chapter,language:completion.language,no_of_question:String(completion.questionCount)});
     if (!Array.isArray(questions) || !questions.length) throw new Error('Question generator returned no questions.');
-    const payload={className:completion.className,subject:completion.subject,syllabus:completion.syllabus,chapter_from:completion.chapter,language:completion.language,authorId:String(req.user.id),questions,answers:[],otp:Math.floor(10000+Math.random()*90000),no_of_question:String(completion.questionCount),learningCycleCompletionId:completion._id,paperStatus:'Pending'};
+    const payload={className:completion.className,subject:completion.subject,syllabus:completion.syllabus,chapter_from:completion.chapter,language:completion.language,authorId:String(req.user.id),ownerTeacher:req.user._id,questions,answers:[],otp:Math.floor(10000+Math.random()*90000),no_of_question:String(completion.questionCount),learningCycleCompletionId:completion._id,paperStatus:'Pending'};
     if (mongoose.Types.ObjectId.isValid(req.user.id)) payload.author=req.user.id;
     const paper=await Paper.create(payload); completion.paper=paper._id; completion.status='Assessment Ready'; await completion.save();
+    const students=await ownedChildren(req); const eligible=students.filter(c=>clean(c.grade).toLowerCase()===clean(completion.className).toLowerCase());
+    await PaperAssignment.insertMany(eligible.map(c=>({paper:paper._id,teacher:req.user._id,child:c._id,parent:c.parent,source:"learning_cycle",completion:completion._id})),{ordered:false}).catch(e=>{if(e.code!==11000)throw e;});
     return res.json({success:true,message:'Assessment generated successfully.',data:completion});
   } catch(e) { console.error('SLC retry error:',e); if(completion){completion.status='Generation Failed';completion.generationError=e.message||'Generation failed';await completion.save().catch(()=>{});} return res.status(502).json({success:false,message:'Unable to retry assessment generation.'}); }
 };
@@ -106,6 +118,8 @@ exports.submitStudentAssessment = async (req,res) => {
     if (!child) return res.status(403).json({success:false,message:'Selected student profile is not linked to this account.'});
     const completion=await ChapterCompletion.findById(req.params.id);
     if (!completion || completion.status!=='Assessment Ready' || !completion.paper) return res.status(404).json({success:false,message:'Assessment is not available.'});
+    const assignment = await PaperAssignment.findOne({ paper: completion.paper, child: childId, status: { $ne: "cancelled" } });
+    if (!assignment) return res.status(403).json({success:false,message:"This assessment is not assigned to this student."});
     if (clean(child.grade).toLowerCase()!==clean(completion.className).toLowerCase()) return res.status(403).json({success:false,message:'Student grade does not match this assessment.'});
     const paper=await Paper.findById(completion.paper).select('questions subject syllabus chapter_from className language');
     if (!paper) return res.status(404).json({success:false,message:'Question paper not found.'});

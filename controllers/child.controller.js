@@ -398,8 +398,10 @@ exports.createOrUpdateChildLogin = async (req, res) => {
     if (!normalizedLogin || !/^[a-z0-9._-]{4,40}$/.test(normalizedLogin)) return res.status(400).json({ success: false, message: "Login ID must be 4-40 characters (letters, numbers, dot, underscore or hyphen)." });
     const duplicate = await User.findOne({ childLoginId: normalizedLogin, ...(account ? { _id: { $ne: account._id } } : {}) });
     if (duplicate) return res.status(409).json({ success: false, message: "This Login ID is already in use." });
-    if (!account) account = new User({ name: child.name, email: `${normalizedLogin}@child.exowa.local`, role: "child", childProfile: child._id, parentUser: child.owner, childLoginId: normalizedLogin, password });
+    if (!account) account = new User({ name: child.name, email: `${normalizedLogin}@child.exowa.local`, role: "child", childProfile: child._id, parentUser: child.owner, childLoginId: normalizedLogin, password, isActive: false, approvalStatus: "pending" });
     else { account.childLoginId = normalizedLogin; account.name = child.name; account.parentUser = child.owner; if (password) account.password = password; }
+    // Child login is activated only after the designated primary teacher approves enrollment.
+    if (account.approvalStatus !== "approved") { account.approvalStatus = "pending"; account.isActive = false; }
     if (typeof isActive === "boolean") account.isActive = isActive;
     await account.save();
     return res.status(200).json({ success: true, message: "Child login account saved.", data: { childId: child._id, loginId: account.childLoginId, isActive: account.isActive, hasLogin: true } });
@@ -412,12 +414,15 @@ exports.createOrUpdateChildLogin = async (req, res) => {
 exports.getParentDashboard = async (req, res) => {
   try {
     const Paper = require("../models/paper.model");
+    const PaperAssignment = require("../models/paperAssignment.model");
     const children = await Children.find({ owner: req.user._id, isDeleted: { $ne: true } }).select("name age grade").lean();
     const childIds = children.map(c => c._id);
+    const assigned = await PaperAssignment.find({ parent: req.user._id, child: { $in: childIds }, status: { $ne: "cancelled" } }).select("paper").lean();
+    const paperScope = { $or: [{ children: { $in: childIds } }, { _id: { $in: assigned.map(a => a.paper) } }] };
     const [paperCount, manualCount, learningCycleCount] = await Promise.all([
-      Paper.countDocuments({ authorId: String(req.user._id), isDeleted: false }),
-      Paper.countDocuments({ authorId: String(req.user._id), isDeleted: false, generationSource: "manual" }),
-      Paper.countDocuments({ authorId: String(req.user._id), isDeleted: false, generationSource: "learning_cycle" })
+      Paper.countDocuments({ ...paperScope, isDeleted: false }),
+      Paper.countDocuments({ ...paperScope, isDeleted: false, generationSource: "manual" }),
+      Paper.countDocuments({ ...paperScope, isDeleted: false, generationSource: "learning_cycle" })
     ]);
     return res.json({ success: true, data: { children, summary: { childCount: children.length, paperCount, manualCount, learningCycleCount } } });
   } catch (error) { return errorResponse(res, error); }
@@ -430,7 +435,10 @@ exports.getChildDashboard = async (req, res) => {
     if (!childId) return res.status(400).json({ success: false, message: "Child profile is not linked to this login." });
     const child = await Children.findOne({ _id: childId, isDeleted: { $ne: true }, ...(req.user.role === "parent" ? { owner: req.user._id } : {}) }).lean();
     if (!child) return res.status(404).json({ success: false, message: "Child profile not found or access denied." });
-    const papers = await Paper.find({ children: child._id, isDeleted: false }).select("subject className chapter_from paperStatus createdAt generationSource").sort({ createdAt: -1 }).limit(10).lean();
-    return res.json({ success: true, data: { child, papers, summary: { paperCount: await Paper.countDocuments({ children: child._id, isDeleted: false }) } } });
+    const PaperAssignment = require("../models/paperAssignment.model");
+    const assigned = await PaperAssignment.find({ child: child._id, status: { $ne: "cancelled" } }).select("paper").lean();
+    const paperScope = { $or: [{ children: child._id }, { _id: { $in: assigned.map(a => a.paper) } }] };
+    const papers = await Paper.find({ ...paperScope, isDeleted: false }).select("subject className chapter_from paperStatus createdAt generationSource").sort({ createdAt: -1 }).limit(10).lean();
+    return res.json({ success: true, data: { child, papers, summary: { paperCount: await Paper.countDocuments({ ...paperScope, isDeleted: false }) } } });
   } catch (error) { return errorResponse(res, error); }
 };

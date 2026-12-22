@@ -33,6 +33,14 @@ const protect = asyncHandler(async (req, res, next) => {
         throw new Error("Your account has been disabled.");
       }
 
+      // Enforce hierarchy approval for newly onboarded accounts. Legacy accounts
+      // with not_required remain compatible until they are explicitly migrated.
+      if (["teacher", "parent", "child", "student"].includes(req.user.role) &&
+          ["pending", "rejected", "suspended"].includes(req.user.approvalStatus)) {
+        res.status(403);
+        throw new Error(`Account access is ${req.user.approvalStatus}. Please contact your approving ${req.user.role === "teacher" ? "admin" : "teacher"}.`);
+      }
+
       next();
     } catch (error) {
       console.error("JWT Error:", error.message);

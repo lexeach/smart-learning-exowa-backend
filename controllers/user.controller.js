@@ -46,6 +46,13 @@ const registerUser = asyncHandler(async (req, res) => {
     throw new Error("Password must be at least 6 characters.");
   }
 
+  // New parent accounts must be created through a teacher invitation.
+  // Existing parent accounts continue to log in normally.
+  if (role !== "student") {
+    res.status(403);
+    throw new Error("Parent and teacher accounts require the approved hierarchy invitation workflow. Use a teacher invitation or teacher registration.");
+  }
+
   // Existing user
   const userExists = await User.findOne({
     email: email.toLowerCase(),
@@ -118,7 +125,12 @@ const loginUser = asyncHandler(async (req, res) => {
 
   if (!user.isActive) {
     res.status(403);
-    throw new Error("Your account is disabled.");
+    throw new Error("Your account is disabled or awaiting approval.");
+  }
+
+  if (["teacher", "parent", "child"].includes(user.role) && ["pending", "rejected", "suspended"].includes(user.approvalStatus)) {
+    res.status(403);
+    throw new Error(user.approvalStatus === "pending" ? "Your account is awaiting approval." : `Your account is ${user.approvalStatus}. Please contact the approving authority.`);
   }
 
   user.lastLogin = new Date();

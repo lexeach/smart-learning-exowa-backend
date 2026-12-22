@@ -9,6 +9,7 @@ const chapterCompletionSchema = new mongoose.Schema({
   questionCount: { type: Number, default: 10, min: 5, max: 20 },
   confidence: { type: String, enum: ["Easy", "Average", "Difficult", ""], default: "" },
   remarks: { type: String, default: "" },
+  teacher: { type: require("mongoose").Schema.Types.ObjectId, ref: "User", required: true, index: true },
   createdBy: { type: String, required: true },
   completedBy: { type: String, required: true },
   status: { type: String, enum: ["Generating", "Assessment Ready", "Generation Failed"], default: "Generating" },
@@ -16,6 +17,6 @@ const chapterCompletionSchema = new mongoose.Schema({
   generationError: { type: String, default: "" },
 }, { timestamps: true });
 
-// One common generated paper per grade + syllabus + subject + chapter.
-chapterCompletionSchema.index({ className:  1, syllabus: 1, subject: 1, chapter: 1 }, { unique: true });
+// One common generated paper per teacher + Learning Cycle identity.
+chapterCompletionSchema.index({ teacher: 1, className: 1, syllabus: 1, subject: 1, chapter: 1 }, { unique: true });
 module.exports = mongoose.model("ChapterCompletion", chapterCompletionSchema);

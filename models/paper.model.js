@@ -9,6 +9,7 @@ const paperSchema = new mongoose.Schema(
     language: { type: String },
     authorId: { type: String },
     author: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+    ownerTeacher: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null, index: true },
     file: { type: String },
 
     // Existing structure (Keep as it is)

@@ -1,0 +1,18 @@
+const express = require('express');
+const router = express.Router();
+const { protect, authorize } = require('../middleware/auth');
+const hierarchy = require('../controllers/hierarchy.controller');
+
+// Teacher self-registration is public; every other hierarchy operation is authenticated.
+router.post('/teachers/register', hierarchy.registerTeacher);
+router.get('/admin/approvals', protect, authorize('admin'), hierarchy.listAdminApprovals);
+router.patch('/admin/approvals/:requestId', protect, authorize('admin'), hierarchy.decideAdminApproval);
+router.post('/teacher/parents/invite', protect, authorize('teacher'), hierarchy.inviteParent);
+router.get('/teacher/approvals', protect, authorize('teacher'), hierarchy.listTeacherApprovals);
+router.patch('/teacher/approvals/:requestId', protect, authorize('teacher'), hierarchy.decideTeacherApproval);
+router.post('/parent/child-enrollments', protect, authorize('parent'), hierarchy.requestChildEnrollment);
+router.get('/relationships', protect, hierarchy.getMyTeacherParents);
+router.get('/teacher/dashboard', protect, authorize('teacher'), hierarchy.getTeacherDashboard);
+router.get('/child/relationships', protect, authorize('child', 'student'), hierarchy.getChildRelationships);
+
+module.exports = router;
