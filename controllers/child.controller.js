@@ -126,6 +126,10 @@ exports.createChild = async (req, res) => {
 
     await child.save();
 
+    // Match by Class + Subject only; syllabus is not part of connection identity.
+    try { await require("../utils/autoTeacherMatcher").autoMatchChild(child._id); }
+    catch (matchError) { console.error("[autoTeacherMatcher] Child-create matching failed:", matchError); }
+
     return successResponse(
       res,
       201,
@@ -273,6 +277,10 @@ exports.updateChild = async (req, res) => {
     if (!child) {
       return successResponse(res, 404, "You haven't added this child");
     }
+
+    // Re-evaluate connections after Class or Subject changes.
+    try { await require("../utils/autoTeacherMatcher").autoMatchChild(child._id); }
+    catch (matchError) { console.error("[autoTeacherMatcher] Child-update matching failed:", matchError); }
 
     return successResponse(res, 200, "Child updated successfully", child);
   } catch (error) {

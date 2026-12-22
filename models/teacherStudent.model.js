@@ -6,6 +6,8 @@ const teacherStudentSchema = new mongoose.Schema({
   parent: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
   school: { type: mongoose.Schema.Types.ObjectId, ref: "School", default: null, index: true },
   subject: { type: mongoose.Schema.Types.ObjectId, ref: "Subject", default: null },
+  matchedSubjects: [{ type: String, trim: true }],
+  connectionSource: { type: String, enum: ["manual", "automatic"], default: "manual", index: true },
   grade: { type: String, required: true, trim: true },
   isPrimaryTeacher: { type: Boolean, default: false, index: true },
   status: { type: String, enum: ["pending", "approved", "rejected", "suspended", "ended"], default: "pending", index: true },

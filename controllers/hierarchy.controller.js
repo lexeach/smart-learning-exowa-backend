@@ -118,6 +118,10 @@ exports.decideAdminApproval = asyncHandler(async (req, res) => {
   request.status = decision; request.reviewer = req.user._id; request.decidedAt = new Date(); request.decisionNote = String(note).slice(0, 1000);
   account.approvalStatus = decision; account.approvedBy = req.user._id; account.approvedAt = new Date(); account.isActive = decision === 'approved'; account.isVerified = decision === 'approved';
   await Promise.all([request.save(), account.save()]);
+  if (decision === 'approved' && request.requestType === 'teacher_signup') {
+    try { await require('../utils/autoTeacherMatcher').autoMatchAllChildrenForTeacher(account._id); }
+    catch (matchError) { console.error('[autoTeacherMatcher] Teacher-approval matching failed:', matchError); }
+  }
   await audit(req, `admin_${decision}_${request.requestType}`, 'User', account._id, { requestId: String(request._id) });
   res.json({ success: true, message: `Teacher ${decision}.`, data: { requestId: request._id, user: safeUser(account) } });
 });
