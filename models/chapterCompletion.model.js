@@ -3,7 +3,6 @@ const mongoose = require("mongoose");
 const chapterCompletionSchema = new mongoose.Schema({
   className: { type: String, required: true, trim: true },
   subject: { type: String, required: true, trim: true },
-  book: { type: String, default: "", trim: true },
   syllabus: { type: String, required: true, trim: true },
   chapter: { type: String, required: true, trim: true },
   language: { type: String, default: "English" },
@@ -19,5 +18,5 @@ const chapterCompletionSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 // One common generated paper per teacher + Learning Cycle identity.
-chapterCompletionSchema.index({ teacher: 1, className: 1, syllabus: 1, subject: 1, book: 1, chapter: 1 }, { unique: true });
+chapterCompletionSchema.index({ teacher: 1, className: 1, syllabus: 1, subject: 1, chapter: 1 }, { unique: true });
 module.exports = mongoose.model("ChapterCompletion", chapterCompletionSchema);

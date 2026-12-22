@@ -145,11 +145,6 @@ const startServer = async () => {
       const migrateLearningCycleTeacherIndex = require("./utils/migrateLearningCycleTeacherIndex");
       await migrateLearningCycleTeacherIndex();
     }
-    // One-time migration to add Book to the Learning Cycle identity.
-    if (process.env.RUN_LEARNING_CYCLE_BOOK_INDEX_MIGRATION === "true") {
-      const migrateLearningCycleBookIndex = require("./utils/migrateLearningCycleBookIndex");
-      await migrateLearningCycleBookIndex();
-    }
 
     await seedAdmin();
 

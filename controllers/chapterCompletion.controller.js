@@ -33,27 +33,23 @@ exports.getEligibleStudents = async (req, res) => {
 exports.createChapterCompletion = async (req, res) => {
   let completion;
   try {
-    const { grade, className, subject, book="", syllabus, chapter, language="English", questionCount=10, confidence="", remarks="" } = req.body;
+    const { grade, className, subject, syllabus, chapter, language="English", questionCount=10, confidence="", remarks="" } = req.body;
     const selectedGrade = clean(grade || className);
     if (![selectedGrade, subject, syllabus, chapter].every(v => clean(v))) return res.status(400).json({success:false,message:"Grade, syllabus, subject and chapter are required."});
     if (req.user.role !== "teacher") return res.status(403).json({success:false,message:"Only a teacher can create a Learning Cycle."});
-    const profile = await require("../models/teacherProfile.model").findOne({ user: req.user._id }).lean();
-    const normalizedBook = clean(book);
-    const allowed = (profile?.teachingCombinations || []).some(x => x.active !== false && clean(x.className).toLowerCase() === selectedGrade.toLowerCase() && clean(x.syllabus).toLowerCase() === clean(syllabus).toLowerCase() && clean(x.subject).toLowerCase() === clean(subject).toLowerCase() && clean(x.book).toLowerCase() === normalizedBook.toLowerCase());
-    if (!allowed) return res.status(403).json({ success:false, message:"This Class, Syllabus, Subject and Book combination is not in your registered teaching profile." });
     const count = Number(questionCount);
     if (![5,10,15,20].includes(count)) return res.status(400).json({success:false,message:"Question count must be 5, 10, 15 or 20."});
     const children = (await ownedChildren(req)).filter(c => clean(c.grade).toLowerCase() === selectedGrade.toLowerCase());
     if (!children.length) return res.status(403).json({success:false,message:"No approved student in this grade is assigned to you."});
-    const identity = { teacher: req.user._id, className:selectedGrade, syllabus:clean(syllabus), subject:clean(subject), book:normalizedBook, chapter:clean(chapter) };
+    const identity = { teacher: req.user._id, className:selectedGrade, syllabus:clean(syllabus), subject:clean(subject), chapter:clean(chapter) };
     completion = await ChapterCompletion.findOne(identity);
     if (completion && completion.status === "Assessment Ready" && completion.paper) return res.status(200).json({success:true,duplicate:true,message:"A common assessment already exists for this grade and chapter.",data:completion});
     if (!completion) completion = await ChapterCompletion.create({...identity, language:clean(language)||"English", questionCount:count, confidence, remarks:clean(remarks), teacher:req.user._id, createdBy:String(req.user.id), completedBy:"teacher", status:"Generating"});
     else { completion.status="Generating"; completion.generationError=""; await completion.save(); }
-    const questions = await getGenerateQuestion({className:selectedGrade,subject:identity.subject,book:identity.book,syllabus:identity.syllabus,chapter_from:identity.chapter,language:completion.language,no_of_question:String(completion.questionCount)});
+    const questions = await getGenerateQuestion({className:selectedGrade,subject:identity.subject,syllabus:identity.syllabus,chapter_from:identity.chapter,language:completion.language,no_of_question:String(completion.questionCount)});
     if (!Array.isArray(questions) || !questions.length) throw new Error("Question generator returned no questions.");
     // This is a shared immutable question source. Student answers are stored only in LearningCycleAttempt.
-    const payload = {className:selectedGrade,subject:identity.subject,book:identity.book,syllabus:identity.syllabus,chapter_from:identity.chapter,language:completion.language,authorId:String(req.user.id),ownerTeacher:req.user._id,questions,answers:[],otp:Math.floor(10000+Math.random()*90000),no_of_question:String(completion.questionCount),learningCycleCompletionId:completion._id,paperStatus:"Pending"};
+    const payload = {className:selectedGrade,subject:identity.subject,syllabus:identity.syllabus,chapter_from:identity.chapter,language:completion.language,authorId:String(req.user.id),ownerTeacher:req.user._id,questions,answers:[],otp:Math.floor(10000+Math.random()*90000),no_of_question:String(completion.questionCount),learningCycleCompletionId:completion._id,paperStatus:"Pending"};
     if (mongoose.Types.ObjectId.isValid(req.user.id)) payload.author=req.user.id;
     const paper = await Paper.create(payload);
     completion.paper=paper._id; completion.status="Assessment Ready"; completion.generationError=""; await completion.save();
@@ -100,9 +96,9 @@ exports.retryChapterCompletion = async (req, res) => {
     if (req.user.role !== 'teacher' || String(completion.teacher) !== String(req.user._id)) return res.status(403).json({success:false,message:"Only the owning teacher can retry this Learning Cycle."});
     if (completion.status === 'Assessment Ready' && completion.paper) return res.json({success:true,message:"Assessment is already ready.",data:completion});
     completion.status='Generating'; completion.generationError=''; await completion.save();
-    const questions = await getGenerateQuestion({className:completion.className,subject:completion.subject,book:completion.book,syllabus:completion.syllabus,chapter_from:completion.chapter,language:completion.language,no_of_question:String(completion.questionCount)});
+    const questions = await getGenerateQuestion({className:completion.className,subject:completion.subject,syllabus:completion.syllabus,chapter_from:completion.chapter,language:completion.language,no_of_question:String(completion.questionCount)});
     if (!Array.isArray(questions) || !questions.length) throw new Error('Question generator returned no questions.');
-    const payload={className:completion.className,subject:completion.subject,book:completion.book,syllabus:completion.syllabus,chapter_from:completion.chapter,language:completion.language,authorId:String(req.user.id),ownerTeacher:req.user._id,questions,answers:[],otp:Math.floor(10000+Math.random()*90000),no_of_question:String(completion.questionCount),learningCycleCompletionId:completion._id,paperStatus:'Pending'};
+    const payload={className:completion.className,subject:completion.subject,syllabus:completion.syllabus,chapter_from:completion.chapter,language:completion.language,authorId:String(req.user.id),ownerTeacher:req.user._id,questions,answers:[],otp:Math.floor(10000+Math.random()*90000),no_of_question:String(completion.questionCount),learningCycleCompletionId:completion._id,paperStatus:'Pending'};
     if (mongoose.Types.ObjectId.isValid(req.user.id)) payload.author=req.user.id;
     const paper=await Paper.create(payload); completion.paper=paper._id; completion.status='Assessment Ready'; await completion.save();
     const students=await ownedChildren(req); const eligible=students.filter(c=>clean(c.grade).toLowerCase()===clean(completion.className).toLowerCase());
