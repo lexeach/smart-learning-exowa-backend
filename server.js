@@ -137,6 +137,15 @@ const startServer = async () => {
       throw new Error("JWT_SECRET must be set in backend/.env and contain at least 32 characters.");
     }
     await connectDB();
+
+    // One-time Phase 5 migration for Render Free (no Shell required).
+    // Set RUN_LEARNING_CYCLE_INDEX_MIGRATION=true in Render Environment,
+    // deploy once, then set it back to false after the success log.
+    if (process.env.RUN_LEARNING_CYCLE_INDEX_MIGRATION === "true") {
+      const migrateLearningCycleTeacherIndex = require("./utils/migrateLearningCycleTeacherIndex");
+      await migrateLearningCycleTeacherIndex();
+    }
+
     await seedAdmin();
 
     // Temporary one-time reset: runs only when RESET_ADMIN_PASSWORD=true.
