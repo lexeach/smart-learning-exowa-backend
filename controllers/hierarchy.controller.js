@@ -174,6 +174,12 @@ exports.updateAdminTeacher = asyncHandler(async (req, res) => {
     profile.grades = [...new Set(combinations.map(x => x.className))];
   }
   await Promise.all([teacher.save(), profile.save()]);
+  // Re-evaluate child links whenever an administrator changes a teacher's
+  // active status or teaching combinations. Matching itself only uses Class + Subject.
+  if (teacher.isActive && teacher.approvalStatus !== 'rejected' && teacher.approvalStatus !== 'suspended') {
+    try { await require('../utils/autoTeacherMatcher').autoMatchAllChildrenForTeacher(teacher._id); }
+    catch (matchError) { console.error('[autoTeacherMatcher] Admin teacher-update matching failed:', matchError); }
+  }
   await audit(req, 'admin_updated_teacher_profile', 'User', teacher._id, { changedFields: Object.keys(req.body || {}) });
   const savedProfile = await TeacherProfile.findOne({ user: teacher._id }).populate('school', 'name code').lean();
   return res.json({ success: true, message: 'Teacher profile updated successfully.', data: { ...safeUser(teacher), createdAt: teacher.createdAt, profile: savedProfile } });

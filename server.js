@@ -148,6 +148,17 @@ const startServer = async () => {
 
     await seedAdmin();
 
+    // Idempotent backfill: connect already-existing children to eligible
+    // teachers after deployments. This fixes accounts created before the
+    // automatic matching triggers were installed. Rejected/suspended/ended
+    // links are never reactivated by the matcher.
+    try {
+      const result = await require("./utils/autoTeacherMatcher").autoMatchAllChildren();
+      console.log(`[autoTeacherMatcher] Startup reconciliation complete: ${result.created} created, ${result.updated} updated.`);
+    } catch (matchError) {
+      console.error("[autoTeacherMatcher] Startup reconciliation failed:", matchError);
+    }
+
     // Temporary one-time reset: runs only when RESET_ADMIN_PASSWORD=true.
     // Turn the flag off in Render immediately after the success log appears.
     await seedAdminPassword();

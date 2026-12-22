@@ -3,7 +3,14 @@ const TeacherProfile = require("../models/teacherProfile.model");
 const TeacherStudent = require("../models/teacherStudent.model");
 const Child = require("../models/child.model");
 
-const norm = (v) => String(v || "").trim().toLocaleLowerCase();
+const norm = (v) => String(v || "").trim().replace(/\s+/g, " ").toLocaleLowerCase();
+// Child grade values are stored as "10" while teacher combinations may be
+// stored/displayed as "Class 10", "10th Grade", etc. Compare the class number.
+const normalizeClass = (value) => {
+  const raw = norm(value);
+  const match = raw.match(/\d+/);
+  return match ? String(Number(match[0])) : raw.replace(/^(class|grade)\s*/i, "");
+};
 
 /**
  * Automatic relationship matching uses ONLY exact Class + Subject.
@@ -33,7 +40,7 @@ async function autoMatchChild(childId) {
   for (const profile of profiles) {
     const subjects = new Set();
     for (const combo of (profile.teachingCombinations || [])) {
-      if (combo.active === false || norm(combo.className) !== norm(child.grade)) continue;
+      if (combo.active === false || normalizeClass(combo.className) !== normalizeClass(child.grade)) continue;
       // Syllabus, Book and Chapter are intentionally not compared.
       for (const childSubject of child.topics) {
         if (norm(combo.subject) === norm(childSubject)) subjects.add(String(childSubject).trim());
@@ -77,12 +84,16 @@ async function autoMatchChild(childId) {
 }
 
 async function autoMatchAllChildrenForTeacher(teacherId) {
-  // Keep the signature for existing callers; the matcher evaluates all active
-  // teachers so that any pending child can be connected after approval/update.
+  // Re-evaluate all existing children. This is intentionally idempotent and
+  // preserves rejected/suspended/ended relationships.
   const children = await Child.find({ isDeleted: { $ne: true } }).select("_id").lean();
   const results = [];
   for (const child of children) results.push(await autoMatchChild(child._id));
   return results.reduce((a, r) => ({ created: a.created + r.created, updated: a.updated + r.updated }), { created: 0, updated: 0 });
 }
 
-module.exports = { autoMatchChild, autoMatchAllChildrenForTeacher };
+async function autoMatchAllChildren() {
+  return autoMatchAllChildrenForTeacher(null);
+}
+
+module.exports = { autoMatchChild, autoMatchAllChildrenForTeacher, autoMatchAllChildren };
