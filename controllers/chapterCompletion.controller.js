@@ -75,7 +75,12 @@ exports.getStudentAssessment = async (req,res) => {
     const completion=await ChapterCompletion.findById(id).populate("paper","_id subject syllabus chapter_from className language no_of_question questions");
     if (!completion || completion.status!=="Assessment Ready" || !completion.paper) return res.status(404).json({success:false,message:"Assessment not available."});
     const gradeChildren=children.filter(c=>clean(c.grade).toLowerCase()===clean(completion.className).toLowerCase());
-    const studentId=clean(req.query.childId);
+    // A child/student account is already linked to exactly one child profile.
+    // Resolve it from the authenticated account; only parents/admins choose.
+    const authenticatedChildId = ["child", "student"].includes(req.user.role)
+      ? String(req.user.childProfile?._id || req.user.childProfile || "")
+      : "";
+    const studentId = authenticatedChildId || clean(req.query.childId);
     if (!studentId) return res.status(400).json({success:false,message:"Select a student profile first.",students:gradeChildren});
     if (!allowed.has(studentId) || !gradeChildren.some(c=>String(c._id)===studentId)) return res.status(403).json({success:false,message:"Selected student is not eligible for this grade assessment."});
     const assigned = await PaperAssignment.exists({ paper: completion.paper._id, child: studentId, status: { $ne: "cancelled" } });
@@ -110,8 +115,13 @@ exports.retryChapterCompletion = async (req, res) => {
 // Save and evaluate one learner's attempt. Never write answers to the shared Paper.
 exports.submitStudentAssessment = async (req,res) => {
   try {
-    const { childId, answers=[], timeTaken=0 } = req.body;
-    if (!mongoose.Types.ObjectId.isValid(req.params.id) || !mongoose.Types.ObjectId.isValid(childId)) return res.status(400).json({success:false,message:'Valid assessment and student IDs are required.'});
+    const { answers=[], timeTaken=0 } = req.body;
+    // Never ask a logged-in learner to select or submit their own profile ID.
+    // The authenticated child account is the source of truth.
+    const childId = ["child", "student"].includes(req.user.role)
+      ? String(req.user.childProfile?._id || req.user.childProfile || "")
+      : clean(req.body.childId);
+    if (!mongoose.Types.ObjectId.isValid(req.params.id) || !mongoose.Types.ObjectId.isValid(childId)) return res.status(400).json({success:false,message:'A valid linked student profile is required.'});
     if (!Array.isArray(answers)) return res.status(400).json({success:false,message:'Answers must be an array.'});
     const children=await ownedChildren(req);
     const child=children.find(c=>String(c._id)===String(childId));
