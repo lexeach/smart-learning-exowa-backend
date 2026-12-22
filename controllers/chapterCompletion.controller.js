@@ -132,7 +132,7 @@ exports.submitStudentAssessment = async (req,res) => {
     const assignment = await PaperAssignment.findOne({ paper: completion.paper, child: childId, status: { $ne: "cancelled" } });
     if (!assignment) return res.status(403).json({success:false,message:"This assessment is not assigned to this student."});
     if (clean(child.grade).toLowerCase()!==clean(completion.className).toLowerCase()) return res.status(403).json({success:false,message:'Student grade does not match this assessment.'});
-    const paper=await Paper.findById(completion.paper).select('questions subject syllabus chapter_from className language');
+    const paper=await Paper.findById(completion.paper).select('questions subject syllabus chapter_from className language author authorId ownerTeacher');
     if (!paper) return res.status(404).json({success:false,message:'Question paper not found.'});
     let attempt=await LearningCycleAttempt.findOne({completion:completion._id,child:child._id});
     if (!attempt) attempt=await LearningCycleAttempt.create({completion:completion._id,paper:paper._id,child:child._id,totalQuestions:paper.questions.length});
