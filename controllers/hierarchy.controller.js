@@ -94,6 +94,58 @@ exports.decideAdminApproval = asyncHandler(async (req, res) => {
   res.json({ success: true, message: `Teacher ${decision}.`, data: { requestId: request._id, user: safeUser(account) } });
 });
 
+
+// Admin teacher directory: only teacher accounts are exposed; credentials are never returned.
+exports.listAdminTeachers = asyncHandler(async (req, res) => {
+  const search = String(req.query.search || '').trim();
+  const status = String(req.query.status || 'all');
+  const filter = { role: 'teacher' };
+  if (status === 'active') filter.isActive = true;
+  if (status === 'inactive') filter.isActive = false;
+  if (status === 'pending') filter.approvalStatus = 'pending';
+  if (search) {
+    const safe = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    filter.$or = [{ name: { $regex: safe, $options: 'i' } }, { email: { $regex: safe, $options: 'i' } }, { mobile: { $regex: safe, $options: 'i' } }];
+  }
+  const teachers = await User.find(filter).select('name email mobile role isActive approvalStatus createdAt').sort({ createdAt: -1 }).lean();
+  const ids = teachers.map(t => t._id);
+  const profiles = await TeacherProfile.find({ user: { $in: ids } }).populate('school', 'name code').lean();
+  const byUser = new Map(profiles.map(p => [String(p.user), p]));
+  return res.json({ success: true, data: teachers.map(t => ({ ...t, profile: byUser.get(String(t._id)) || null })) });
+});
+
+exports.getAdminTeacher = asyncHandler(async (req, res) => {
+  const teacher = await User.findOne({ _id: req.params.teacherId, role: 'teacher' }).select('name email mobile role isActive approvalStatus createdAt').lean();
+  if (!teacher) return res.status(404).json({ success: false, message: 'Teacher not found.' });
+  const profile = await TeacherProfile.findOne({ user: teacher._id }).populate('school', 'name code').lean();
+  return res.json({ success: true, data: { ...teacher, profile: profile || null } });
+});
+
+exports.updateAdminTeacher = asyncHandler(async (req, res) => {
+  const teacher = await User.findOne({ _id: req.params.teacherId, role: 'teacher' });
+  if (!teacher) return res.status(404).json({ success: false, message: 'Teacher not found.' });
+  const { name, mobile, bio, teachingCombinations, isActive } = req.body || {};
+  if (name !== undefined) { if (!String(name).trim()) return res.status(400).json({ success: false, message: 'Teacher name cannot be empty.' }); teacher.name = String(name).trim(); }
+  if (mobile !== undefined) teacher.mobile = String(mobile).trim();
+  if (isActive !== undefined) { if (typeof isActive !== 'boolean') return res.status(400).json({ success: false, message: 'isActive must be boolean.' }); teacher.isActive = isActive; }
+  let profile = await TeacherProfile.findOne({ user: teacher._id });
+  if (!profile) profile = new TeacherProfile({ user: teacher._id });
+  if (bio !== undefined) profile.bio = String(bio).slice(0, 3000);
+  if (teachingCombinations !== undefined) {
+    if (!Array.isArray(teachingCombinations)) return res.status(400).json({ success: false, message: 'teachingCombinations must be an array.' });
+    const combinations = teachingCombinations.map(x => ({ className: String(x.className || '').trim(), syllabus: String(x.syllabus || '').trim(), subject: String(x.subject || '').trim(), book: String(x.book || '').trim(), active: x.active !== false }));
+    if (combinations.some(x => !x.className || !x.syllabus || !x.subject || !x.book)) return res.status(400).json({ success: false, message: 'Each combination requires class, syllabus, subject and book.' });
+    const keys = combinations.map(x => [x.className,x.syllabus,x.subject,x.book].join('|').toLowerCase());
+    if (new Set(keys).size !== keys.length) return res.status(400).json({ success: false, message: 'Duplicate teaching combinations are not allowed.' });
+    profile.teachingCombinations = combinations;
+    profile.grades = [...new Set(combinations.map(x => x.className))];
+  }
+  await Promise.all([teacher.save(), profile.save()]);
+  await audit(req, 'admin_updated_teacher_profile', 'User', teacher._id, { changedFields: Object.keys(req.body || {}) });
+  const savedProfile = await TeacherProfile.findOne({ user: teacher._id }).populate('school', 'name code').lean();
+  return res.json({ success: true, message: 'Teacher profile updated successfully.', data: { ...safeUser(teacher), createdAt: teacher.createdAt, profile: savedProfile } });
+});
+
 // Teacher invites/creates a parent. Parent account remains blocked until teacher approves.
 exports.inviteParent = asyncHandler(async (req, res) => {
   if (req.user.role !== 'teacher') return res.status(403).json({ success: false, message: 'Only teachers can invite parents.' });
