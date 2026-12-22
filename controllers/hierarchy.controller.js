@@ -8,6 +8,7 @@ const TeacherStudent = require('../models/teacherStudent.model');
 const ApprovalRequest = require('../models/approvalRequest.model');
 const AuditLog = require('../models/auditLog.model');
 const Child = require('../models/child.model');
+const { autoMatchAllChildrenForTeacher } = require('../utils/autoTeacherMatcher');
 
 const audit = async (req, action, targetType, targetId, metadata = {}) => {
   await AuditLog.create({ actor: req.user?._id || null, action, targetType, targetId: targetId || null, metadata, ipAddress: req.ip || '' });
@@ -90,6 +91,7 @@ exports.decideAdminApproval = asyncHandler(async (req, res) => {
   request.status = decision; request.reviewer = req.user._id; request.decidedAt = new Date(); request.decisionNote = String(note).slice(0, 1000);
   account.approvalStatus = decision; account.approvedBy = req.user._id; account.approvedAt = new Date(); account.isActive = decision === 'approved'; account.isVerified = decision === 'approved';
   await Promise.all([request.save(), account.save()]);
+  if (decision === 'approved' && request.requestType === 'teacher_signup') await autoMatchAllChildrenForTeacher(account._id);
   await audit(req, `admin_${decision}_${request.requestType}`, 'User', account._id, { requestId: String(request._id) });
   res.json({ success: true, message: `Teacher ${decision}.`, data: { requestId: request._id, user: safeUser(account) } });
 });
@@ -141,6 +143,7 @@ exports.updateAdminTeacher = asyncHandler(async (req, res) => {
     profile.grades = [...new Set(combinations.map(x => x.className))];
   }
   await Promise.all([teacher.save(), profile.save()]);
+  if (teacher.isActive && teacher.approvalStatus === 'approved') await autoMatchAllChildrenForTeacher(teacher._id);
   await audit(req, 'admin_updated_teacher_profile', 'User', teacher._id, { changedFields: Object.keys(req.body || {}) });
   const savedProfile = await TeacherProfile.findOne({ user: teacher._id }).populate('school', 'name code').lean();
   return res.json({ success: true, message: 'Teacher profile updated successfully.', data: { ...safeUser(teacher), createdAt: teacher.createdAt, profile: savedProfile } });
