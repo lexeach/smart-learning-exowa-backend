@@ -1,7 +1,6 @@
 const mongoose = require("mongoose");
 const User = require("../models/user.model");
 const Children = require("../models/child.model");
-const { autoMatchChild } = require("../utils/autoTeacherMatcher");
 const { validateRequiredFields } = require("../utils/validateRequiredFields");
 const {
   successResponse,
@@ -38,7 +37,7 @@ exports.createChild = async (req, res) => {
   const validationError = validateRequiredFields(requiredFields, req.body, res);
   if (validationError) return; // Stop execution if validation fails
 
-  const { name, age, grade, syllabus = "", topics } = req.body;
+  const { name, age, grade, topics } = req.body;
 
   try {
     // Ensure the parent is authenticated
@@ -115,7 +114,6 @@ exports.createChild = async (req, res) => {
       name,
       age,
       grade,
-      syllabus: String(syllabus || "").trim(),
       parent: parentId, // Link the child to the parent
       topics,
     };
@@ -127,8 +125,6 @@ exports.createChild = async (req, res) => {
     const child = new Children(childData);
 
     await child.save();
-    // Connection mapping is based only on class, syllabus and selected subjects.
-    await autoMatchChild(child._id);
 
     return successResponse(
       res,
@@ -252,7 +248,7 @@ exports.showChild = async (req, res) => {
 
 exports.updateChild = async (req, res) => {
   const { id } = req.params;
-  const { name, age, grade, syllabus = "", topics } = req.body;
+  const { name, age, grade, topics } = req.body;
 
   try {
     const today = new Date();
@@ -270,14 +266,13 @@ exports.updateChild = async (req, res) => {
 
     const child = await Children.findOneAndUpdate(
       filter,
-      { name, age, grade, syllabus: String(syllabus || "").trim(), topics },
+      { name, age, grade, topics },
       { new: true }
     );
 
     if (!child) {
       return successResponse(res, 404, "You haven't added this child");
     }
-    await autoMatchChild(child._id);
 
     return successResponse(res, 200, "Child updated successfully", child);
   } catch (error) {
