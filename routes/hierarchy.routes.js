@@ -14,6 +14,7 @@ router.patch('/teacher/approvals/:requestId', protect, authorize('teacher'), hie
 router.post('/parent/child-enrollments', protect, authorize('parent'), hierarchy.requestChildEnrollment);
 router.get('/relationships', protect, hierarchy.getMyTeacherParents);
 router.get('/teacher/dashboard', protect, authorize('teacher'), hierarchy.getTeacherDashboard);
+router.get('/teacher/profile', protect, authorize('teacher'), hierarchy.getTeacherProfile);
 router.get('/child/relationships', protect, authorize('child', 'student'), hierarchy.getChildRelationships);
 
 module.exports = router;
