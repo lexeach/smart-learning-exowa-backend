@@ -138,11 +138,6 @@ const startServer = async () => {
     }
     await connectDB();
 
-    // Ensure the school-wise Class + Syllabus + Subject uniqueness index exists
-    // before accepting registrations. Book is intentionally not part of this index.
-    await require("./models/teacherAcademicCombinationClaim.model").init();
-    console.log("[Teacher Academic Combination] School-wise unique index is ready.");
-
     // One-time Phase 5 migration for Render Free (no Shell required).
     // Set RUN_LEARNING_CYCLE_INDEX_MIGRATION=true in Render Environment,
     // deploy once, then set it back to false after the success log.

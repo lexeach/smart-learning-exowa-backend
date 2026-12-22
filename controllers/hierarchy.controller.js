@@ -3,12 +3,12 @@ const crypto = require('crypto');
 const User = require('../models/user.model');
 const School = require('../models/school.model');
 const TeacherProfile = require('../models/teacherProfile.model');
-const TeacherAcademicCombinationClaim = require('../models/teacherAcademicCombinationClaim.model');
 const TeacherParent = require('../models/teacherParent.model');
 const TeacherStudent = require('../models/teacherStudent.model');
 const ApprovalRequest = require('../models/approvalRequest.model');
 const AuditLog = require('../models/auditLog.model');
 const Child = require('../models/child.model');
+const { autoMatchAllChildrenForTeacher } = require('../utils/autoTeacherMatcher');
 
 const audit = async (req, action, targetType, targetId, metadata = {}) => {
   await AuditLog.create({ actor: req.user?._id || null, action, targetType, targetId: targetId || null, metadata, ipAddress: req.ip || '' });
@@ -31,34 +31,12 @@ exports.registerTeacher = asyncHandler(async (req, res) => {
   if (!Array.isArray(teachingCombinations)) return res.status(400).json({ success: false, message: 'teachingCombinations must be an array.' });
   const combinations = teachingCombinations.map((x) => ({ className: String(x.className || '').trim(), syllabus: String(x.syllabus || '').trim(), subject: String(x.subject || '').trim(), book: String(x.book || '').trim(), active: true }));
   if (combinations.some(x => !x.className || !x.syllabus || !x.subject || !x.book)) return res.status(400).json({ success: false, message: 'Each teaching combination requires class, syllabus, subject and book.' });
-  // Duplicate combinations are checked by Class + Syllabus + Subject only.
-  // Multiple Books for the same combination are valid for the same teacher.
-  const combinationKeys = new Map();
-  for (const item of combinations) {
-    const key = [item.className, item.syllabus, item.subject].map(v => v.trim().toLocaleLowerCase()).join('|');
-    if (!combinationKeys.has(key)) combinationKeys.set(key, item);
-  }
+  const uniqueKeys = new Set(combinations.map(x => [x.className,x.syllabus,x.subject,x.book].join('|').toLowerCase()));
+  if (uniqueKeys.size !== combinations.length) return res.status(400).json({ success: false, message: 'Duplicate teaching combinations are not allowed.' });
   const teacher = await User.create({ name: String(name).trim(), email: normalizedEmail, password, mobile, role: 'teacher', isActive: false, isVerified: false, approvalStatus: 'pending', schoolProfile: school?._id || null });
   const derivedGrades = [...new Set([...grades.map(String), ...combinations.map(x => x.className)])];
-  try {
-    // The compound unique index makes this safe against simultaneous registrations.
-    await TeacherAcademicCombinationClaim.insertMany([...combinationKeys.values()].map(item => ({
-      school: school?._id || null, teacher: teacher._id,
-      classKey: item.className.trim().toLocaleLowerCase(),
-      syllabusKey: item.syllabus.trim().toLocaleLowerCase(),
-      subjectKey: item.subject.trim().toLocaleLowerCase(),
-      className: item.className, syllabus: item.syllabus, subject: item.subject,
-    })), { ordered: true });
-    await TeacherProfile.create({ user: teacher._id, school: school?._id || null, bio, grades: derivedGrades, teachingCombinations: combinations });
-    await ApprovalRequest.create({ requestType: 'teacher_signup', requester: teacher._id, school: school?._id || null, status: 'pending' });
-  } catch (error) {
-    await TeacherAcademicCombinationClaim.deleteMany({ teacher: teacher._id });
-    await User.deleteOne({ _id: teacher._id });
-    if (error && error.code === 11000) {
-      return res.status(409).json({ success: false, message: 'Is School mein ye Class + Syllabus + Subject combination kisi doosre Teacher ke paas already registered hai. Book alag hone par bhi same combination dobara register nahi ho sakta.' });
-    }
-    throw error;
-  }
+  await TeacherProfile.create({ user: teacher._id, school: school?._id || null, bio, grades: derivedGrades, teachingCombinations: combinations });
+  await ApprovalRequest.create({ requestType: 'teacher_signup', requester: teacher._id, school: school?._id || null, status: 'pending' });
   res.status(201).json({ success: true, message: 'Teacher registration submitted. Admin approval is required before login.', data: { id: teacher._id, email: teacher.email, approvalStatus: teacher.approvalStatus } });
 });
 
@@ -113,11 +91,116 @@ exports.decideAdminApproval = asyncHandler(async (req, res) => {
   request.status = decision; request.reviewer = req.user._id; request.decidedAt = new Date(); request.decisionNote = String(note).slice(0, 1000);
   account.approvalStatus = decision; account.approvedBy = req.user._id; account.approvedAt = new Date(); account.isActive = decision === 'approved'; account.isVerified = decision === 'approved';
   await Promise.all([request.save(), account.save()]);
-  if (request.requestType === 'teacher_signup' && decision === 'rejected') {
-    await TeacherAcademicCombinationClaim.deleteMany({ teacher: account._id });
-  }
+  if (decision === 'approved' && request.requestType === 'teacher_signup') await autoMatchAllChildrenForTeacher(account._id);
   await audit(req, `admin_${decision}_${request.requestType}`, 'User', account._id, { requestId: String(request._id) });
   res.json({ success: true, message: `Teacher ${decision}.`, data: { requestId: request._id, user: safeUser(account) } });
+});
+
+
+// Admin teacher directory: only teacher accounts are exposed; credentials are never returned.
+exports.listAdminTeachers = asyncHandler(async (req, res) => {
+  const search = String(req.query.search || '').trim();
+  const status = String(req.query.status || 'all');
+  const filter = { role: 'teacher' };
+  if (status === 'active') filter.isActive = true;
+  if (status === 'inactive') filter.isActive = false;
+  if (status === 'pending') filter.approvalStatus = 'pending';
+  if (search) {
+    const safe = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    filter.$or = [{ name: { $regex: safe, $options: 'i' } }, { email: { $regex: safe, $options: 'i' } }, { mobile: { $regex: safe, $options: 'i' } }];
+  }
+  const teachers = await User.find(filter).select('name email mobile role isActive approvalStatus createdAt').sort({ createdAt: -1 }).lean();
+  const ids = teachers.map(t => t._id);
+  const profiles = await TeacherProfile.find({ user: { $in: ids } }).populate('school', 'name code').lean();
+  const byUser = new Map(profiles.map(p => [String(p.user), p]));
+  return res.json({ success: true, data: teachers.map(t => ({ ...t, profile: byUser.get(String(t._id)) || null })) });
+});
+
+exports.getAdminTeacher = asyncHandler(async (req, res) => {
+  const teacher = await User.findOne({ _id: req.params.teacherId, role: 'teacher' }).select('name email mobile role isActive approvalStatus createdAt').lean();
+  if (!teacher) return res.status(404).json({ success: false, message: 'Teacher not found.' });
+  const profile = await TeacherProfile.findOne({ user: teacher._id }).populate('school', 'name code').lean();
+  return res.json({ success: true, data: { ...teacher, profile: profile || null } });
+});
+
+exports.updateAdminTeacher = asyncHandler(async (req, res) => {
+  const teacher = await User.findOne({ _id: req.params.teacherId, role: 'teacher' });
+  if (!teacher) return res.status(404).json({ success: false, message: 'Teacher not found.' });
+  const { name, mobile, bio, teachingCombinations, isActive } = req.body || {};
+  if (name !== undefined) { if (!String(name).trim()) return res.status(400).json({ success: false, message: 'Teacher name cannot be empty.' }); teacher.name = String(name).trim(); }
+  if (mobile !== undefined) teacher.mobile = String(mobile).trim();
+  if (isActive !== undefined) { if (typeof isActive !== 'boolean') return res.status(400).json({ success: false, message: 'isActive must be boolean.' }); teacher.isActive = isActive; }
+  let profile = await TeacherProfile.findOne({ user: teacher._id });
+  if (!profile) profile = new TeacherProfile({ user: teacher._id });
+  if (bio !== undefined) profile.bio = String(bio).slice(0, 3000);
+  if (teachingCombinations !== undefined) {
+    if (!Array.isArray(teachingCombinations)) return res.status(400).json({ success: false, message: 'teachingCombinations must be an array.' });
+    const combinations = teachingCombinations.map(x => ({ className: String(x.className || '').trim(), syllabus: String(x.syllabus || '').trim(), subject: String(x.subject || '').trim(), book: String(x.book || '').trim(), active: x.active !== false }));
+    if (combinations.some(x => !x.className || !x.syllabus || !x.subject || !x.book)) return res.status(400).json({ success: false, message: 'Each combination requires class, syllabus, subject and book.' });
+    const keys = combinations.map(x => [x.className,x.syllabus,x.subject,x.book].join('|').toLowerCase());
+    if (new Set(keys).size !== keys.length) return res.status(400).json({ success: false, message: 'Duplicate teaching combinations are not allowed.' });
+    profile.teachingCombinations = combinations;
+    profile.grades = [...new Set(combinations.map(x => x.className))];
+  }
+  await Promise.all([teacher.save(), profile.save()]);
+  if (teacher.isActive && teacher.approvalStatus === 'approved') await autoMatchAllChildrenForTeacher(teacher._id);
+  await audit(req, 'admin_updated_teacher_profile', 'User', teacher._id, { changedFields: Object.keys(req.body || {}) });
+  const savedProfile = await TeacherProfile.findOne({ user: teacher._id }).populate('school', 'name code').lean();
+  return res.json({ success: true, message: 'Teacher profile updated successfully.', data: { ...safeUser(teacher), createdAt: teacher.createdAt, profile: savedProfile } });
+});
+
+
+
+// Admin parent directory. Child and relationship records are read-only here;
+// profile edits never reassign ownership or rewrite academic history.
+exports.listAdminParents = asyncHandler(async (req, res) => {
+  const search = String(req.query.search || '').trim();
+  const status = String(req.query.status || 'all');
+  const filter = { role: 'parent' };
+  if (status === 'active') filter.isActive = true;
+  if (status === 'inactive') filter.isActive = false;
+  if (status === 'pending') filter.approvalStatus = 'pending';
+  if (search) {
+    const safe = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    filter.$or = [{ name: { $regex: safe, $options: 'i' } }, { email: { $regex: safe, $options: 'i' } }, { mobile: { $regex: safe, $options: 'i' } }];
+  }
+  const parents = await User.find(filter).select('name email mobile role isActive approvalStatus createdAt').sort({ createdAt: -1 }).lean();
+  const ids = parents.map(p => p._id);
+  const [children, teacherLinks] = await Promise.all([
+    Child.find({ owner: { $in: ids }, isDeleted: { $ne: true } }).select('name age grade owner createdAt').lean(),
+    TeacherParent.find({ parent: { $in: ids } }).populate('teacher', 'name email').select('parent teacher status createdAt').lean()
+  ]);
+  const childCounts = new Map(); children.forEach(c => childCounts.set(String(c.owner), (childCounts.get(String(c.owner)) || 0) + 1));
+  const linkCounts = new Map(); teacherLinks.forEach(r => linkCounts.set(String(r.parent), (linkCounts.get(String(r.parent)) || 0) + 1));
+  return res.json({ success: true, data: parents.map(p => ({ ...p, childCount: childCounts.get(String(p._id)) || 0, teacherConnectionCount: linkCounts.get(String(p._id)) || 0 })) });
+});
+
+exports.getAdminParent = asyncHandler(async (req, res) => {
+  const parent = await User.findOne({ _id: req.params.parentId, role: 'parent' }).select('name email mobile role isActive approvalStatus createdAt').lean();
+  if (!parent) return res.status(404).json({ success: false, message: 'Parent not found.' });
+  const children = await Child.find({ owner: parent._id, isDeleted: { $ne: true } }).select('name age grade createdAt').sort({ createdAt: -1 }).lean();
+  const childIds = children.map(c => c._id);
+  const [teacherConnections, childTeacherConnections] = await Promise.all([
+    TeacherParent.find({ parent: parent._id }).populate('teacher', 'name email mobile').sort({ createdAt: -1 }).lean(),
+    TeacherStudent.find({ parent: parent._id, child: { $in: childIds } }).populate('teacher', 'name email mobile').populate('child', 'name grade').populate('subject', 'name subjectName').sort({ createdAt: -1 }).lean()
+  ]);
+  return res.json({ success: true, data: { ...parent, children, teacherConnections, childTeacherConnections } });
+});
+
+exports.updateAdminParent = asyncHandler(async (req, res) => {
+  const parent = await User.findOne({ _id: req.params.parentId, role: 'parent' });
+  if (!parent) return res.status(404).json({ success: false, message: 'Parent not found.' });
+  const { name, mobile, isActive } = req.body || {};
+  if (name !== undefined) { if (!String(name).trim()) return res.status(400).json({ success: false, message: 'Parent name cannot be empty.' }); parent.name = String(name).trim(); }
+  if (mobile !== undefined) parent.mobile = String(mobile).trim();
+  if (isActive !== undefined) {
+    if (typeof isActive !== 'boolean') return res.status(400).json({ success: false, message: 'isActive must be boolean.' });
+    parent.isActive = isActive;
+    parent.approvalStatus = isActive ? (parent.approvalStatus === 'pending' ? 'pending' : 'approved') : 'suspended';
+  }
+  await parent.save();
+  await audit(req, 'admin_updated_parent_profile', 'User', parent._id, { changedFields: Object.keys(req.body || {}) });
+  return res.json({ success: true, message: 'Parent profile updated successfully.', data: safeUser(parent) });
 });
 
 // Teacher invites/creates a parent. Parent account remains blocked until teacher approves.
