@@ -1241,7 +1241,19 @@ exports.showPaper = async (req, res) => {
     const childId = String(req.user?.childProfile?._id || req.user?.childProfile || "");
     const isOwner = String(paper.authorId || paper.author || "") === userId;
     const isAssignedChild = childId && String(paper.children || "") === childId;
-    if (role !== "admin" && !isOwner && !isAssignedChild) {
+    // Learning Cycle papers are shared question sources. Their per-child access
+    // is represented by PaperAssignment, not by Paper.children.
+    let hasLearningCycleAssignment = false;
+    if (paper.generationSource === "learning_cycle" || paper.learningCycleCompletionId) {
+      const PaperAssignment = require("../models/paperAssignment.model");
+      const assignmentQuery = { paper: paper._id, status: { $ne: "cancelled" } };
+      if (role === "child" || role === "student") assignmentQuery.child = childId;
+      else if (role === "parent") assignmentQuery.parent = req.user._id;
+      else if (role === "teacher") assignmentQuery.teacher = req.user._id;
+      else if (role !== "admin" && !isOwner) assignmentQuery.child = null;
+      hasLearningCycleAssignment = !!(await PaperAssignment.exists(assignmentQuery));
+    }
+    if (role !== "admin" && !isOwner && !isAssignedChild && !hasLearningCycleAssignment) {
       return res.status(403).json({ success: false, message: "You are not allowed to access this paper." });
     }
     // Return the paper data in the response
