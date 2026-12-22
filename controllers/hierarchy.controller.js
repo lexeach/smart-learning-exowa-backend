@@ -33,6 +33,40 @@ exports.registerTeacher = asyncHandler(async (req, res) => {
   res.status(201).json({ success: true, message: 'Teacher registration submitted. Admin approval is required before login.', data: { id: teacher._id, email: teacher.email, approvalStatus: teacher.approvalStatus } });
 });
 
+// Public parent self-registration. Parent account can log in immediately;
+// teacher/student relationships still require the existing approval workflow.
+exports.registerParent = asyncHandler(async (req, res) => {
+  const { name, email, password, mobile = '' } = req.body;
+  if (!name || !email || !password) {
+    return res.status(400).json({ success: false, message: 'name, email and password are required.' });
+  }
+  if (String(password).length < 8) {
+    return res.status(400).json({ success: false, message: 'Password must be at least 8 characters.' });
+  }
+  const normalizedEmail = String(email).trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+    return res.status(400).json({ success: false, message: 'Enter a valid email address.' });
+  }
+  if (await User.exists({ email: normalizedEmail })) {
+    return res.status(409).json({ success: false, message: 'Email already registered. Please sign in.' });
+  }
+  const parent = await User.create({
+    name: String(name).trim(),
+    email: normalizedEmail,
+    password,
+    mobile: String(mobile || '').trim(),
+    role: 'parent',
+    isActive: true,
+    isVerified: true,
+    approvalStatus: 'not_required',
+  });
+  return res.status(201).json({
+    success: true,
+    message: 'Parent account created successfully. You can now sign in.',
+    data: { id: parent._id, name: parent.name, email: parent.email, role: parent.role },
+  });
+});
+
 exports.listAdminApprovals = asyncHandler(async (req, res) => {
   const requests = await ApprovalRequest.find({ status: 'pending', requestType: { $in: ['teacher_signup', 'school_signup'] } })
     .populate('requester', 'name email mobile role approvalStatus')

@@ -5,6 +5,7 @@ const hierarchy = require('../controllers/hierarchy.controller');
 
 // Teacher self-registration is public; every other hierarchy operation is authenticated.
 router.post('/teachers/register', hierarchy.registerTeacher);
+router.post('/parents/register', hierarchy.registerParent);
 router.get('/admin/approvals', protect, authorize('admin'), hierarchy.listAdminApprovals);
 router.patch('/admin/approvals/:requestId', protect, authorize('admin'), hierarchy.decideAdminApproval);
 router.post('/teacher/parents/invite', protect, authorize('teacher'), hierarchy.inviteParent);
