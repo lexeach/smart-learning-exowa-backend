@@ -656,12 +656,9 @@ questions: [],
 
                 attempts: 0,
 
-                // Learning Cycle papers may not carry the legacy author field.
-                // ownerTeacher is the persisted creator for shared Learning Cycle papers.
                 createdBy:
                     paper.author ||
-                    paper.authorId ||
-                    paper.ownerTeacher,
+                    paper.authorId,
 
             });
 

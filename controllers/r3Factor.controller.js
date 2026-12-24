@@ -6,14 +6,29 @@ const { generateVerificationQuestions } = require("../utils/question.ai");
 const { successResponse, errorResponse, customErrorResponse } = require("../utils/response.dto");
 
 
-const resolveLearnerScope = async (paper, userId, childId) => {
+const resolveLearnerScope = async (paper, user, childId) => {
+  const userId = user?._id || user?.id || user;
   const isLearningCyclePaper = !!paper.learningCycleCompletionId || paper.paperType === "LearningCycle";
-  if (isLearningCyclePaper && !childId) {
-    return { error: "childId is required. Select a student profile before using R3." };
-  }
-  if (!childId) return { child: null };
   const Child = require("../models/child.model");
-  const child = await Child.findOne({ _id: childId, isDeleted: { $ne: true } });
+
+  // A student/child account already represents one learner. Resolve its linked
+  // child profile automatically so the student is never asked to select themself.
+  // Parent accounts still need an explicit childId when multiple child profiles exist.
+  let resolvedChildId = childId || null;
+  const role = String(user?.role || "").toLowerCase();
+  if (!resolvedChildId && ["child", "student"].includes(role)) {
+    resolvedChildId = user?.childProfile?._id || user?.childProfile || null;
+    if (!resolvedChildId) {
+      const linkedChild = await Child.findOne({ owner: userId, isDeleted: { $ne: true } }).select("_id");
+      resolvedChildId = linkedChild?._id || null;
+    }
+  }
+  if (isLearningCyclePaper && !resolvedChildId) {
+    return { error: "No student profile is linked to this login. Please contact your parent or administrator." };
+  }
+  if (!resolvedChildId) return { child: null };
+
+  const child = await Child.findOne({ _id: resolvedChildId, isDeleted: { $ne: true } });
   if (!child) return { error: "Selected student profile was not found." };
   const ownsChild = String(child.owner || "") === String(userId) || String(child.parent || "") === String(userId);
   if (!ownsChild) return { error: "You are not allowed to access this student profile." };
@@ -188,7 +203,7 @@ exports.getOrGenerate = async (req, res) => {
     const paper = await Paper.findById(paperId);
     if (!paper) return customErrorResponse(res, 404, "Paper not found.");
     if (!(await authorizePaper(paper, req.user.id))) return customErrorResponse(res, 403, "You are not allowed to access this question.");
-    const learnerScope = await resolveLearnerScope(paper, req.user.id, childId);
+    const learnerScope = await resolveLearnerScope(paper, req.user, childId);
     if (learnerScope.error) return customErrorResponse(res, 403, learnerScope.error);
     const learnerId = learnerScope.child;
 
@@ -224,7 +239,7 @@ exports.generateFactorVerificationQuestions = async (req, res) => {
     const paper = await Paper.findById(paperId);
     if (!paper) return customErrorResponse(res, 404, "Paper not found.");
     if (!(await authorizePaper(paper, req.user.id))) return customErrorResponse(res, 403, "You are not allowed to access this question.");
-    const learnerScope = await resolveLearnerScope(paper, req.user.id, childId);
+    const learnerScope = await resolveLearnerScope(paper, req.user, childId);
     if (learnerScope.error) return customErrorResponse(res, 403, learnerScope.error);
     const learnerId = learnerScope.child;
     const question = resolveQuestion(paper, questionId);
@@ -290,7 +305,7 @@ exports.generateFactorLearningContent = async (req, res) => {
     if (!(await authorizePaper(paper, req.user.id))) {
       return customErrorResponse(res, 403, "You are not allowed to access this question.");
     }
-    const learnerScope = await resolveLearnerScope(paper, req.user.id, childId);
+    const learnerScope = await resolveLearnerScope(paper, req.user, childId);
     if (learnerScope.error) return customErrorResponse(res, 403, learnerScope.error);
     const question = resolveQuestion(paper, questionId);
     if (!question) return customErrorResponse(res, 404, "Question reference does not belong to this paper.");
@@ -369,7 +384,7 @@ exports.submitFactorVerification = async (req, res) => {
     const paper = await Paper.findById(paperId);
     if (!paper) return customErrorResponse(res, 404, "Paper not found.");
     if (!(await authorizePaper(paper, req.user.id))) return customErrorResponse(res, 403, "You are not allowed to access this question.");
-    const learnerScope = await resolveLearnerScope(paper, req.user.id, childId);
+    const learnerScope = await resolveLearnerScope(paper, req.user, childId);
     if (learnerScope.error) return customErrorResponse(res, 403, learnerScope.error);
     const learnerId = learnerScope.child;
     if (!resolveQuestion(paper, questionId)) return customErrorResponse(res, 404, "Question reference does not belong to this paper.");
@@ -417,7 +432,7 @@ exports.expandFactor = async (req, res) => {
     const paperAccess = await Paper.findById(paperId);
     if (!paperAccess) return customErrorResponse(res, 404, "Paper not found.");
     if (!(await authorizePaper(paperAccess, req.user.id))) return customErrorResponse(res, 403, "You are not allowed to access this question.");
-    const learnerScope = await resolveLearnerScope(paperAccess, req.user.id, childId);
+    const learnerScope = await resolveLearnerScope(paperAccess, req.user, childId);
     if (learnerScope.error) return customErrorResponse(res, 403, learnerScope.error);
     const learnerId = learnerScope.child;
     if (!resolveQuestion(paperAccess, questionId)) return customErrorResponse(res, 404, "Question reference does not belong to this paper.");
