@@ -46,6 +46,13 @@ const generateLearningResourcesSequentially = async (
 
     const startTime = Date.now();
 
+    console.log("[LearningResources] FUNCTION_ENTRY", {
+        requestId,
+        paperId: paperData?._id ? String(paperData._id) : null,
+        incomingQuestionNumbers: questionNumbers,
+        learnerUserId: createdByUserId ? String(createdByUserId) : null,
+    });
+
     console.log("\n");
     console.log("============================================================");
     console.log("LEARNING RESOURCE GENERATION STARTED");
@@ -158,7 +165,8 @@ const generateLearningResourcesSequentially = async (
         if (alreadyExists) {
 
             console.log(
-                `Learning resource already exists for Question ${questionNumber}`
+                `Learning resource already exists for Question ${questionNumber}`,
+                { learningVerificationId: String(alreadyExists._id), createdBy: String(alreadyExists.createdBy || "") }
             );
 
             continue;
@@ -626,8 +634,14 @@ if (!verificationOwnerId) {
         paper.author || paper.authorId || paper.ownerTeacher || null;
 }
 if (!verificationOwnerId || !mongoose.Types.ObjectId.isValid(String(verificationOwnerId))) {
+    console.error("[LearningResources] INVALID_VERIFICATION_OWNER", {
+        requestId, paperId: String(paper._id), verificationOwnerId: verificationOwnerId ? String(verificationOwnerId) : null,
+    });
     throw new Error(`Cannot create LearningVerification for paper ${paper._id}: learner/creator user ID is missing or invalid.`);
 }
+console.log("[LearningResources] VERIFICATION_OWNER_RESOLVED", {
+    requestId, paperId: String(paper._id), verificationOwnerId: String(verificationOwnerId),
+});
 
 const learningDoc =
     new LearningVerification({

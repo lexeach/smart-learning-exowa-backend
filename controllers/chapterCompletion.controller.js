@@ -116,6 +116,13 @@ exports.retryChapterCompletion = async (req, res) => {
 
 // Save and evaluate one learner's attempt. Never write answers to the shared Paper.
 exports.submitStudentAssessment = async (req,res) => {
+  const submissionTrace = `SLC-SUBMIT-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  console.log(`[${submissionTrace}] Learning Cycle submit request received`, {
+    completionId: req.params.id,
+    userId: String(req.user?._id || req.user?.id || ""),
+    role: req.user?.role,
+    answerCount: Array.isArray(req.body?.answers) ? req.body.answers.length : null,
+  });
   try {
     const { answers=[], timeTaken=0 } = req.body;
     // Never ask a logged-in learner to select or submit their own profile ID.
@@ -156,16 +163,45 @@ exports.submitStudentAssessment = async (req,res) => {
     const wrongQuestionNumbers = normalized
       .filter(answer => answer.option !== '' && !answer.isCorrect)
       .map(answer => answer.questionNumber);
-    if (wrongQuestionNumbers.length && typeof generateLearningResourcesSequentially === 'function') {
-      setImmediate(() => {
-        generateLearningResourcesSequentially(
-          paper.toObject ? paper.toObject() : paper,
-          wrongQuestionNumbers,
-          req.user.id || req.user._id
-        )
-          .catch(error => console.error('Learning Cycle resource generation failed:', error));
-      });
+    const learnerUserId = req.user?._id || req.user?.id;
+    console.log(`[${submissionTrace}] Assessment evaluated`, {
+      paperId: String(paper._id), childId: String(child._id), attemptId: String(attempt._id),
+      total, attempted, correct, wrong, wrongQuestionNumbers,
+      learnerUserId: learnerUserId ? String(learnerUserId) : null,
+      generatorAvailable: typeof generateLearningResourcesSequentially === 'function',
+    });
+    if (wrongQuestionNumbers.length > 0) {
+      if (typeof generateLearningResourcesSequentially !== 'function') {
+        console.error(`[${submissionTrace}] RESOURCE_GENERATION_SKIPPED: generator function is unavailable.`);
+      } else if (!learnerUserId) {
+        console.error(`[${submissionTrace}] RESOURCE_GENERATION_SKIPPED: authenticated learner user ID is missing.`);
+      } else {
+        console.log(`[${submissionTrace}] RESOURCE_GENERATION_QUEUED`, {
+          paperId: String(paper._id), questionNumbers: wrongQuestionNumbers,
+        });
+        setImmediate(async () => {
+          console.log(`[${submissionTrace}] RESOURCE_GENERATION_STARTED`);
+          try {
+            await generateLearningResourcesSequentially(
+              paper.toObject ? paper.toObject() : paper,
+              wrongQuestionNumbers,
+              learnerUserId
+            );
+            console.log(`[${submissionTrace}] RESOURCE_GENERATION_FINISHED`);
+          } catch (error) {
+            console.error(`[${submissionTrace}] RESOURCE_GENERATION_FAILED`, {
+              message: error?.message, code: error?.code, status: error?.status,
+              stack: error?.stack,
+            });
+          }
+        });
+      }
+    } else {
+      console.log(`[${submissionTrace}] RESOURCE_GENERATION_SKIPPED: no answered questions were incorrect.`);
     }
     return res.json({success:true,message:'Assessment submitted and evaluated.',data:{attempt:{_id:attempt._id,status:attempt.status,totalQuestions:total,attempted,correct,wrong,accuracy,timeTaken:attempt.timeTaken,answers:normalized},insights:{accuracy,nextAction,subject:completion.subject,chapter:completion.chapter,grade:completion.className}}});
-  } catch(e) { console.error('SLC submit error:',e); return res.status(500).json({success:false,message:'Unable to submit assessment.'}); }
+  } catch(e) {
+    console.error(`[${submissionTrace}] SLC submit error:`,e);
+    return res.status(500).json({success:false,message:'Unable to submit assessment.'});
+  }
 };
