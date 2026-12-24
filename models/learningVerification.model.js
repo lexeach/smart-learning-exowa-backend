@@ -368,42 +368,8 @@ learningVerificationSchema.post(
 
 );
 //----------------------------------------------------
-// Error Logger
+// Pre-save diagnostic logger
 //----------------------------------------------------
-
-learningVerificationSchema.post(
-
-    "save",
-
-    function (
-
-        error,
-
-        doc,
-
-        next
-
-    ) {
-
-        if (error) {
-
-            console.error("\n========================================");
-            console.error("LearningVerification SAVE ERROR");
-            console.error("========================================");
-
-            console.error(error.message);
-
-            console.error(error.stack);
-
-            console.error("========================================\n");
-
-        }
-
-        next(error);
-
-    }
-
-);
 
 learningVerificationSchema.pre(
 

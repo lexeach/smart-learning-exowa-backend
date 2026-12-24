@@ -158,7 +158,11 @@ exports.submitStudentAssessment = async (req,res) => {
       .map(answer => answer.questionNumber);
     if (wrongQuestionNumbers.length && typeof generateLearningResourcesSequentially === 'function') {
       setImmediate(() => {
-        generateLearningResourcesSequentially(paper.toObject ? paper.toObject() : paper, wrongQuestionNumbers)
+        generateLearningResourcesSequentially(
+          paper.toObject ? paper.toObject() : paper,
+          wrongQuestionNumbers,
+          req.user.id || req.user._id
+        )
           .catch(error => console.error('Learning Cycle resource generation failed:', error));
       });
     }

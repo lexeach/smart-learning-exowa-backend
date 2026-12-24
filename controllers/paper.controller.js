@@ -33,7 +33,8 @@ const LEARNING_RESOURCE_PENDING_MESSAGE =
 //const {searchLearningResources,} = require("../utils/searchResources");
 const generateLearningResourcesSequentially = async (
     paperData,
-    questionNumbers = []
+    questionNumbers = [],
+    createdByUserId = null
 ) => {
 
     //---------------------------------------------------
@@ -612,8 +613,24 @@ console.log("=======================================\n");
 // Future Provider Cache
 //--------------------------------------------------
 
+// Verification records are learner-scoped. Shared Learning Cycle submissions
+// pass the authenticated learner ID; teacher ownership is not a substitute.
+let verificationOwnerId = createdByUserId || null;
+if (!verificationOwnerId) {
+    const persistedPaper = await Paper.findById(paper._id)
+        .select("author authorId ownerTeacher")
+        .lean();
+    verificationOwnerId = persistedPaper?.author ||
+        persistedPaper?.authorId ||
+        persistedPaper?.ownerTeacher ||
+        paper.author || paper.authorId || paper.ownerTeacher || null;
+}
+if (!verificationOwnerId || !mongoose.Types.ObjectId.isValid(String(verificationOwnerId))) {
+    throw new Error(`Cannot create LearningVerification for paper ${paper._id}: learner/creator user ID is missing or invalid.`);
+}
+
 const learningDoc =
-    await LearningVerification.create({
+    new LearningVerification({
 
                 paper: paper._id,
 
@@ -656,11 +673,9 @@ questions: [],
 
                 attempts: 0,
 
-                createdBy:
-                    paper.author ||
-                    paper.authorId,
+                createdBy: verificationOwnerId,
 
-            });
+            }).save();
 
         successCount++;
 
