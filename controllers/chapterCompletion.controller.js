@@ -88,7 +88,8 @@ exports.getStudentAssessment = async (req,res) => {
     if (!assigned) return res.status(403).json({success:false,message:"This assessment is not assigned to the selected student."});
     let attempt=await LearningCycleAttempt.findOne({completion:completion._id,child:studentId});
     if (!attempt) attempt=await LearningCycleAttempt.create({completion:completion._id,paper:completion.paper._id,child:studentId,totalQuestions:(completion.paper.questions||[]).length});
-    return res.json({success:true,data:{completion:{_id:completion._id,grade:completion.className,subject:completion.subject,chapter:completion.chapter},paper:completion.paper,attempt}});
+    const currentChild = gradeChildren.find(c => String(c._id) === String(studentId));
+    return res.json({success:true,data:{completion:{_id:completion._id,grade:completion.className,subject:completion.subject,chapter:completion.chapter},child:currentChild ? {_id:currentChild._id,name:currentChild.name,grade:currentChild.grade} : null,paper:completion.paper,attempt}});
   } catch(e){console.error(e);return res.status(500).json({success:false,message:"Unable to open student assessment."});}
 };
 

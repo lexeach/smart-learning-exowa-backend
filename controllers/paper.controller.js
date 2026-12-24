@@ -891,6 +891,7 @@ exports.getAllLearningResources = async (req, res) => {
     "questionIndex " +
     "topic " +
     "learningObjective " +
+    "explanation " +
     "status " +
     "score " +
     "totalQuestions " +
