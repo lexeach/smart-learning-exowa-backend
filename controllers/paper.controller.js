@@ -1232,7 +1232,30 @@ exports.getPapers = async (req, res) => {
     }
     // Add role-based filtering
     if (req.user.role === "teacher") {
-      filter.ownerTeacher = req.user._id;
+      const requestedChildId = req.query.childId;
+      if (requestedChildId) {
+        const TeacherStudent = require("../models/teacherStudent.model");
+        const approvedLink = await TeacherStudent.findOne({
+          teacher: req.user._id,
+          child: requestedChildId,
+          status: "approved",
+        }).select("_id").lean();
+        if (!approvedLink) {
+          return res.status(403).json({ success: false, message: "You are not allowed to view this student's dashboard." });
+        }
+        const PaperAssignment = require("../models/paperAssignment.model");
+        const assignments = await PaperAssignment.find({
+          child: requestedChildId,
+          status: { $ne: "cancelled" },
+        }).select("paper").lean();
+        learningCycleChildIds = [String(requestedChildId)];
+        filter.$or = [
+          { children: requestedChildId },
+          { _id: { $in: assignments.map(a => a.paper) } },
+        ];
+      } else {
+        filter.ownerTeacher = req.user._id;
+      }
     } else if (req.user.role === "parent") {
       const PaperAssignment = require("../models/paperAssignment.model");
       const assignments = await PaperAssignment.find({ parent: req.user._id, status: { $ne: "cancelled" } }).select("paper child").lean();
