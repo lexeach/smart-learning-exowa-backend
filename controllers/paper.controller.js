@@ -1197,6 +1197,9 @@ exports.getPapers = async (req, res) => {
 	const user = userId;
    //const user = await User.findById(userId);
     const filter = { isDeleted: false };
+    // Keep the authorized child scope so Learning Cycle attempts can be
+    // attached to the existing Paper List response without per-row API calls.
+    let learningCycleChildIds = [];
     if (req.query.generationSource && ["manual", "learning_cycle"].includes(req.query.generationSource)) filter.generationSource = req.query.generationSource;
     if (!user) {
       return successResponse(res, 404, "User not found");
@@ -1206,11 +1209,13 @@ exports.getPapers = async (req, res) => {
       filter.ownerTeacher = req.user._id;
     } else if (req.user.role === "parent") {
       const PaperAssignment = require("../models/paperAssignment.model");
-      const assignments = await PaperAssignment.find({ parent: req.user._id, status: { $ne: "cancelled" } }).select("paper").lean();
+      const assignments = await PaperAssignment.find({ parent: req.user._id, status: { $ne: "cancelled" } }).select("paper child").lean();
+      learningCycleChildIds = [...new Set(assignments.map(a => String(a.child)).filter(Boolean))];
       filter.$or = [{ authorId: userId }, { _id: { $in: assignments.map(a => a.paper) } }];
     } else if (req.user.role === "child" || req.user.role === "student") {
       const PaperAssignment = require("../models/paperAssignment.model");
       const childId = req.user.childProfile?._id || req.user.childProfile;
+      learningCycleChildIds = childId ? [String(childId)] : [];
       const assignments = await PaperAssignment.find({ child: childId, status: { $ne: "cancelled" } }).select("paper").lean();
       filter.$or = [{ children: childId }, { _id: { $in: assignments.map(a => a.paper) } }];
     }
@@ -1233,6 +1238,32 @@ exports.getPapers = async (req, res) => {
       .limit(limit)
       .skip((page - 1) * limit);
 
+    // Learning Cycle papers are shared and answer-free. Their answers/status
+    // live in LearningCycleAttempt, so fetch all authorized attempts in one
+    // query and attach them to this existing paginated Paper List response.
+    const paperRows = papers.map(paper => paper.toObject());
+    if (learningCycleChildIds.length && paperRows.length) {
+      const learningCyclePaperIds = paperRows
+        .filter(paper => paper.generationSource === "learning_cycle" || paper.learningCycleCompletionId)
+        .map(paper => paper._id);
+      if (learningCyclePaperIds.length) {
+        const LearningCycleAttempt = require("../models/learningCycleAttempt.model");
+        const attempts = await LearningCycleAttempt.find({
+          paper: { $in: learningCyclePaperIds },
+          child: { $in: learningCycleChildIds },
+        }).populate("child", "name grade").lean();
+        const attemptsByPaper = new Map();
+        for (const attempt of attempts) {
+          const key = String(attempt.paper);
+          if (!attemptsByPaper.has(key)) attemptsByPaper.set(key, []);
+          attemptsByPaper.get(key).push(attempt);
+        }
+        for (const paper of paperRows) {
+          paper.learningCycleAttempts = attemptsByPaper.get(String(paper._id)) || [];
+        }
+      }
+    }
+
     const pagination = {
       current_page: page,
       per_page: limit,
@@ -1246,7 +1277,7 @@ exports.getPapers = async (req, res) => {
       res,
       200,
       "Papers fetched successfully",
-      papers,
+      paperRows,
       pagination
     );
   } catch (error) {
