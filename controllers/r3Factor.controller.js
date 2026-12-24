@@ -6,32 +6,32 @@ const { generateVerificationQuestions } = require("../utils/question.ai");
 const { successResponse, errorResponse, customErrorResponse } = require("../utils/response.dto");
 
 
-const resolveLearnerScope = async (paper, user, childId) => {
-  const userId = user?._id || user?.id || user;
+const resolveLearnerScope = async (paper, user, requestedChildId) => {
   const isLearningCyclePaper = !!paper.learningCycleCompletionId || paper.paperType === "LearningCycle";
-  const Child = require("../models/child.model");
-
-  // A student/child account already represents one learner. Resolve its linked
-  // child profile automatically so the student is never asked to select themself.
-  // Parent accounts still need an explicit childId when multiple child profiles exist.
-  let resolvedChildId = childId || null;
+  const userId = user?._id || user?.id;
   const role = String(user?.role || "").toLowerCase();
-  if (!resolvedChildId && ["child", "student"].includes(role)) {
-    resolvedChildId = user?.childProfile?._id || user?.childProfile || null;
-    if (!resolvedChildId) {
-      const linkedChild = await Child.findOne({ owner: userId, isDeleted: { $ne: true } }).select("_id");
-      resolvedChildId = linkedChild?._id || null;
-    }
-  }
-  if (isLearningCyclePaper && !resolvedChildId) {
-    return { error: "No student profile is linked to this login. Please contact your parent or administrator." };
-  }
-  if (!resolvedChildId) return { child: null };
 
-  const child = await Child.findOne({ _id: resolvedChildId, isDeleted: { $ne: true } });
+  // A logged-in student/child is already the learner. Resolve their linked Child
+  // profile from the authenticated account instead of asking them to select it.
+  const authenticatedChildId = ["child", "student"].includes(role)
+    ? (user?.childProfile?._id || user?.childProfile || null)
+    : null;
+  if (authenticatedChildId && requestedChildId && String(authenticatedChildId) !== String(requestedChildId)) {
+    return { error: "The requested student profile does not match the logged-in student." };
+  }
+  const childId = authenticatedChildId || requestedChildId || null;
+
+  if (isLearningCyclePaper && !childId) {
+    return { error: "A linked student profile is required to use R3 for this Learning Cycle paper." };
+  }
+  if (!childId) return { child: null };
+
+  const Child = require("../models/child.model");
+  const child = await Child.findOne({ _id: childId, isDeleted: { $ne: true } });
   if (!child) return { error: "Selected student profile was not found." };
   const ownsChild = String(child.owner || "") === String(userId) || String(child.parent || "") === String(userId);
-  if (!ownsChild) return { error: "You are not allowed to access this student profile." };
+  const isSelf = authenticatedChildId && String(child._id) === String(authenticatedChildId);
+  if (!ownsChild && !isSelf) return { error: "You are not allowed to access this student profile." };
   const normalizeGrade = (value) => String(value || "").trim().toLowerCase().replace(/^class\s*/, "").replace(/\s+/g, "");
   if (paper.className && normalizeGrade(child.grade) !== normalizeGrade(paper.className)) {
     return { error: "Selected student does not belong to this paper's grade." };
